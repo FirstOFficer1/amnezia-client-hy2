@@ -393,9 +393,7 @@ PageType {
                         if (ServersUiController.isDefaultServerCurrentlyProcessed() && ConnectionController.isConnected) {
                             PageController.showNotificationMessage(qsTr("Cannot reload API config during active connection"))
                         } else {
-                            PageController.showBusyIndicator(true)
-                            SubscriptionUiController.updateServiceFromGateway(ServersUiController.processedServerId, "", "", true)
-                            PageController.showBusyIndicator(false)
+                            SubscriptionUiController.requestCountry(ServersUiController.processedServerId, "", "", true, "")
                         }
                     }
                     var noButtonFunction = function() {

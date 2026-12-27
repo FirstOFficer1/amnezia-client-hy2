@@ -296,6 +296,11 @@ bool IpcServer::enablePeerTraffic(const QJsonObject &configStr)
     return KillSwitch::instance()->enablePeerTraffic(configStr);
 }
 
+bool IpcServer::subscriptionSoftWindow(bool begin)
+{
+    return KillSwitch::instance()->subscriptionSoftWindow(begin);
+}
+
 bool IpcServer::refreshKillSwitch(bool enabled)
 {
 #ifdef MZ_DEBUG

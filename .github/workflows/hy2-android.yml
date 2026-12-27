@@ -59,6 +59,7 @@ jobs:
               sys.exit("Pinned AGW public key missing or changed")
           PY
           python check-agw.py upstream.apk > agw-public.b64
+          python "$GITHUB_WORKSPACE/.github/scripts/check_agw_storages.py" upstream.apk "$GITHUB_ENV"
           rm upstream.apk
       - name: Install build tools
         run: |
@@ -111,6 +112,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
           python "$RUNNER_TEMP/check-agw.py" deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk > "$RUNNER_TEMP/built-public.b64"
           cmp "$RUNNER_TEMP/agw-public.b64" "$RUNNER_TEMP/built-public.b64"
+          python .github/scripts/check_agw_storages.py deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
           sha256sum deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
       - uses: actions/upload-artifact@v4
         with:

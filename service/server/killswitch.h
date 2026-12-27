@@ -13,6 +13,7 @@ public:
     static KillSwitch *instance();
     bool init();
     bool refresh(bool enabled);
+    bool subscriptionSoftWindow(bool begin);
     bool disableKillSwitch();
     bool disableAllTraffic();
     bool enablePeerTraffic(const QJsonObject &configStr);
@@ -23,6 +24,8 @@ public:
 
 private:
     KillSwitch(QObject* parent) {};
+    bool m_subscriptionWindow = false;
+    quint64 m_subscriptionGeneration = 0;
     QStringList m_allowedRanges;
     QSharedPointer<SecureQSettings> m_appSettigns;
 

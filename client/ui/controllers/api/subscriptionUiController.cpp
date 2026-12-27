@@ -14,6 +14,10 @@
 #include <QSet>
 #include <QEventLoop>
 #include <QFutureWatcher>
+#include <QJsonDocument>
+#ifdef Q_OS_WIN
+#include "core/utils/ipcClient.h"
+#endif
 #include <QTimer>
 #include <QUuid>
 
@@ -554,29 +558,7 @@ void SubscriptionUiController::onRefreshCaptchaRequested()
     }
 
     if (m_captchaState.flow == CaptchaFlow::Update) {
-        SubscriptionController::CaptchaInfo captchaInfo;
-        SubscriptionController::ProtocolData usedProtocolData;
-        ErrorCode errorCode = m_subscriptionController->updateServiceFromGateway(
-                m_captchaState.serverId,
-                m_captchaState.serverCountryCode,
-                m_captchaState.isConnectEvent,
-                &captchaInfo,
-                &usedProtocolData);
-
-        if (errorCode == ErrorCode::ApiCaptchaRequiredError && captchaInfo.isRequired) {
-            m_captchaState.updateProtocolData = usedProtocolData;
-            emit captchaRequired(captchaInfo.captchaId, captchaInfo.captchaImageBase64,
-                                 captchaInfo.hint.isEmpty() ? tr("Enter the digits from the image to continue") : captchaInfo.hint);
-        } else if (errorCode == ErrorCode::NoError) {
-            emitCaptchaUpdateSuccess();
-        } else {
-            finishCaptchaFlow();
-            if (errorCode == ErrorCode::ApiSubscriptionExpiredError) {
-                emit subscriptionExpiredOnServer();
-            } else {
-                emit errorOccurred(errorCode);
-            }
-        }
+        resolveUpdateCaptcha({}, {});
         return;
     }
 
@@ -611,35 +593,18 @@ void SubscriptionUiController::onRefreshCaptchaRequested()
 
 void SubscriptionUiController::resolveUpdateCaptcha(const QString &captchaId, const QString &solution)
 {
-    SubscriptionController::CaptchaInfo retryCaptcha;
-    ErrorCode errorCode = m_subscriptionController->resolveUpdateServiceCaptcha(
-            m_captchaState.serverId,
-            m_captchaState.serverCountryCode,
-            m_captchaState.isConnectEvent,
-            m_captchaState.updateProtocolData,
-            captchaId,
-            solution,
-            &retryCaptcha);
-
-    if (errorCode == ErrorCode::NoError) {
-        emitCaptchaUpdateSuccess();
+    SubscriptionAction action;
+    action.state = m_captchaState;
+    action.retry = true;
+    const auto &state = action.state;
+    if (!m_subscriptionController->prepareUpdate(action.request, state.serverId, state.serverCountryCode,
+                                                 state.isConnectEvent, state.serviceProtocol,
+                                                 captchaId.isEmpty() ? nullptr : &state.updateProtocolData, captchaId, solution)) {
+        finishCaptchaFlow();
+        emit errorOccurred(ErrorCode::InternalError);
         return;
     }
-
-    if ((errorCode == ErrorCode::ApiCaptchaInvalidError || errorCode == ErrorCode::ApiCaptchaRefreshError
-         || errorCode == ErrorCode::ApiCaptchaRequiredError)
-        && retryCaptcha.isRequired) {
-        emit captchaRequired(retryCaptcha.captchaId, retryCaptcha.captchaImageBase64,
-                             retryCaptcha.hint.isEmpty() ? tr("Enter the digits from the image to continue") : retryCaptcha.hint);
-        return;
-    }
-
-    finishCaptchaFlow();
-    if (errorCode == ErrorCode::ApiSubscriptionExpiredError) {
-        emit subscriptionExpiredOnServer();
-    } else {
-        emit errorOccurred(errorCode);
-    }
+    enqueueSubscription(action);
 }
 
 bool SubscriptionUiController::importTrialFromGateway(const QString &email)
@@ -961,47 +926,222 @@ void SubscriptionUiController::validateConfig()
         return;
     }
 
-    bool hasInstalledContainers = m_serversController->hasInstalledContainers(serverId);
+    const auto api = m_serversController->apiV2Config(serverId);
+    if (!api || (m_serversController->hasInstalledContainers(serverId) && !m_subscriptionController->isApiKeyExpired(serverId))) {
+        emit configValidated(true);
+        return;
+    }
+    SubscriptionAction action;
+    action.state.fromValidateConfig = true;
+    action.state.isConnectEvent = true;
+    action.state.serverId = serverId;
+    action.state.serverCountryCode = api->apiConfig.serverCountryCode;
+    if (!m_subscriptionController->prepareUpdate(action.request, serverId, action.state.serverCountryCode, true)) {
+        emit configValidated(false);
+        return;
+    }
+    enqueueSubscription(action);
+}
 
-    SubscriptionController::CaptchaInfo captchaInfo;
-    SubscriptionController::ProtocolData usedProtocolData;
-    ErrorCode errorCode = m_subscriptionController->validateAndUpdateConfig(serverId, hasInstalledContainers,
-                                                                            &captchaInfo, &usedProtocolData);
+void SubscriptionUiController::requestCountry(const QString &serverId, const QString &countryCode, const QString &name,
+                                              bool reload, const QString &protocol)
+{
+    auto api = m_serversController->apiV2Config(serverId);
+    if (!api) {
+        emit errorOccurred(ErrorCode::InternalError);
+        return;
+    }
+    SubscriptionAction action;
+    auto &state = action.state;
+    state.serverId = serverId;
+    state.serverCountryCode = countryCode.isEmpty() ? api->apiConfig.serverCountryCode : countryCode;
+    state.newCountryName = name;
+    state.reloadServiceConfig = reload;
+    state.wasSubscriptionExpired = api->apiConfig.subscriptionExpiredByServer || api->apiConfig.isSubscriptionExpired();
+    if (!m_subscriptionController->prepareUpdate(action.request, serverId, state.serverCountryCode, false, protocol)) {
+        emit errorOccurred(ErrorCode::InternalError);
+        return;
+    }
+    enqueueSubscription(action);
+}
 
-    if (errorCode == ErrorCode::ApiCaptchaRequiredError && captchaInfo.isRequired) {
-        m_captchaState = CaptchaState{};
+void SubscriptionUiController::requestAccount(const QString &serverId)
+{
+    SubscriptionAction action;
+    action.account = true;
+    action.state.serverId = serverId;
+    if (!m_subscriptionController->prepareAccount(action.request, serverId)) {
+        emit errorOccurred(ErrorCode::InternalError);
+        return;
+    }
+    enqueueSubscription(action);
+}
+
+void SubscriptionUiController::refreshAccountInBackground(const QString &serverId)
+{
+    if (m_requestActive || needsSoftWindow())
+        return;
+    SubscriptionAction action;
+    action.account = true;
+    action.background = true;
+    action.state.serverId = serverId;
+    if (m_subscriptionController->prepareAccount(action.request, serverId))
+        enqueueSubscription(action);
+}
+
+bool SubscriptionUiController::needsSoftWindow() const
+{
+#ifdef Q_OS_WIN
+    return m_settingsController->isKillSwitchEnabled() && m_settingsController->isStrictKillSwitchEnabled()
+        && !m_connectionController->isConnected();
+#else
+    return false;
+#endif
+}
+
+#ifdef Q_OS_WIN
+static bool setSubscriptionWindow(bool begin)
+{
+    return IpcClient::withInterface([begin](QSharedPointer<IpcInterfaceReplica> iface) {
+        auto reply = iface->subscriptionSoftWindow(begin);
+        return reply.waitForFinished(2000) && reply.returnValue();
+    });
+}
+#endif
+
+void SubscriptionUiController::enqueueSubscription(SubscriptionAction action)
+{
+    if (m_requestActive) {
+        if (action.state.fromValidateConfig)
+            emit configValidated(false);
+        return;
+    }
+    m_requestActive = true;
+    m_pendingAction = action;
+    if (needsSoftWindow()) {
+        m_waitingForConsent = true;
+        emit subscriptionConsentNeeded();
+        return;
+    }
+    startSubscription(false);
+}
+
+void SubscriptionUiController::confirmSubscriptionAccess(bool consent)
+{
+    if (!m_waitingForConsent)
+        return;
+    m_waitingForConsent = false;
+    const auto &action = m_pendingAction;
+    auto api = m_serversController->apiV2Config(action.state.serverId);
+    if (!consent || !api || api->toJson() != action.request.snapshot
+        || (action.state.fromValidateConfig && action.state.serverId != m_serversController->getDefaultServerId())) {
+        const auto state = action.state;
+        m_pendingAction = {};
+        m_requestActive = false;
+        if (state.fromValidateConfig)
+            emit configValidated(false);
+        emit subscriptionRequestFinished();
+        return;
+    }
+    startSubscription(needsSoftWindow());
+}
+
+void SubscriptionUiController::startSubscription(bool temporarySoft)
+{
+    const auto action = m_pendingAction;
+    m_pendingAction = {};
+#ifdef Q_OS_WIN
+    if (temporarySoft && !setSubscriptionWindow(true)) {
+        const bool closed = setSubscriptionWindow(false);
+        m_requestActive = false;
+        if (action.state.fromValidateConfig)
+            emit configValidated(false);
+        emit errorOccurred(closed ? ErrorCode::InternalError : ErrorCode::ApiStrictRestoreFailed);
+        emit subscriptionRequestFinished();
+        return;
+    }
+#endif
+    if (!action.background)
+        emit subscriptionBusy(true);
+    auto *watcher = new QFutureWatcher<QPair<ErrorCode, QByteArray>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, action, temporarySoft] {
+        watcher->deleteLater();
+        auto result = watcher->future().isCanceled() ? qMakePair(ErrorCode::InternalError, QByteArray()) : watcher->result();
+#ifdef Q_OS_WIN
+        if (temporarySoft && !setSubscriptionWindow(false))
+            result.first = ErrorCode::ApiStrictRestoreFailed;
+#else
+        Q_UNUSED(temporarySoft)
+#endif
+        m_requestActive = false;
+        if (!action.background)
+            emit subscriptionBusy(false);
+        completeSubscription(action, result.first, result.second);
+        emit subscriptionRequestFinished();
+    });
+    watcher->setFuture(m_subscriptionController->postPending(action.request));
+}
+
+void SubscriptionUiController::completeSubscription(const SubscriptionAction &action, ErrorCode error, const QByteArray &body)
+{
+    const auto &state = action.state;
+    const auto &serverId = state.serverId;
+    if (error == ErrorCode::ApiStrictRestoreFailed) {
+        emit errorOccurred(error);
+        if (state.fromValidateConfig)
+            emit configValidated(false);
+        return;
+    }
+    if (action.account) {
+        const auto api = m_serversController->apiV2Config(serverId);
+        const auto info = QJsonDocument::fromJson(body);
+        if (error != ErrorCode::NoError || !api || api->toJson() != action.request.snapshot || !info.isObject()) {
+            emit errorOccurred(error == ErrorCode::NoError ? ErrorCode::InternalError : error);
+            return;
+        }
+        m_apiAccountInfoModel->updateModel(info.object(), api->toJson());
+        if (!action.background)
+            emit subscriptionAccountReady(serverId);
+        return;
+    }
+    if (state.fromValidateConfig && serverId != m_serversController->getDefaultServerId()) {
+        emit configValidated(false);
+        return;
+    }
+    if (action.retry && !m_captchaState.isPending)
+        return;
+    SubscriptionController::CaptchaInfo captcha;
+    SubscriptionController::ProtocolData data;
+    error = m_subscriptionController->finishUpdate(action.request, error, body, &captcha, &data);
+    if (error == ErrorCode::NoError) {
+        if (action.retry)
+            finishCaptchaFlow();
+        if (state.fromValidateConfig)
+            emit configValidated(true);
+        else
+            emitUpdateSuccess(state.wasSubscriptionExpired, state.reloadServiceConfig, state.newCountryName);
+        return;
+    }
+    if (captcha.isRequired) {
+        m_captchaState = state;
         m_captchaState.flow = CaptchaFlow::Update;
-        m_captchaState.fromValidateConfig = true;
-        m_captchaState.serverId = serverId;
-        if (const auto apiV2 = m_serversController->apiV2Config(serverId)) {
-            m_captchaState.serverCountryCode = apiV2->apiConfig.serverCountryCode;
-        }
-        m_captchaState.isConnectEvent = true;
-        m_captchaState.updateProtocolData = usedProtocolData;
+        m_captchaState.serviceProtocol = action.request.serviceProtocol;
+        m_captchaState.updateProtocolData = data;
         m_captchaState.isPending = true;
-
-        emit captchaRequired(captchaInfo.captchaId, captchaInfo.captchaImageBase64,
-                             captchaInfo.hint.isEmpty() ? tr("Enter the digits from the image to continue") : captchaInfo.hint);
-        emit configValidated(false);
-        return;
-    }
-
-    if (errorCode == ErrorCode::ApiEmailSignInRequiredError && startFreeAccountLoginForServer(serverId)) {
-        emit freeAccountLoginRequired();
-        emit configValidated(false);
-        return;
-    }
-
-    if (errorCode != ErrorCode::NoError) {
-        if (errorCode == ErrorCode::ApiSubscriptionExpiredError) {
+        emit captchaRequired(captcha.captchaId, captcha.captchaImageBase64,
+                             captcha.hint.isEmpty() ? tr("Enter the digits from the image to continue") : captcha.hint);
+    } else {
+        if (action.retry)
+            finishCaptchaFlow();
+        if (error == ErrorCode::ApiSubscriptionExpiredError)
             emit subscriptionExpiredOnServer();
-        } else {
-            emit errorOccurred(errorCode);
-        }
-        emit configValidated(false);
-        return;
+        else if (error == ErrorCode::ApiEmailSignInRequiredError && startFreeAccountLoginForServer(serverId))
+            emit freeAccountLoginRequired();
+        else
+            emit errorOccurred(error);
     }
-    emit configValidated(true);
+    if (state.fromValidateConfig)
+        emit configValidated(false);
 }
 
 void SubscriptionUiController::setCurrentProtocol(const QString &serverId, const QString &protocolName)

@@ -33,14 +33,7 @@ PageType {
     }
 
     function openServerInfo() {
-        PageController.showBusyIndicator(true)
-        let result = SubscriptionUiController.getAccountInfo(ServersUiController.processedServerId, false)
-        PageController.showBusyIndicator(false)
-        if (!result) {
-            return
-        }
-
-        PageController.goToPage(PageEnum.PageSettingsApiServerInfo)
+        SubscriptionUiController.requestAccount(ServersUiController.processedServerId)
     }
 
     function selectConnectionCountry(countryCode, countryName) {
@@ -48,9 +41,7 @@ PageType {
             return
         }
 
-        PageController.showBusyIndicator(true)
-        SubscriptionUiController.updateServiceFromGateway(ServersUiController.processedServerId, countryCode, countryName)
-        PageController.showBusyIndicator(false)
+        SubscriptionUiController.requestCountry(ServersUiController.processedServerId, countryCode, countryName, false, "")
     }
 
     readonly property bool showSubscriptionNote: root.subscriptionExpired || root.subscriptionExpiringSoon

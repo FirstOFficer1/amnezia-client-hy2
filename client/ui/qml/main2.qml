@@ -217,6 +217,25 @@ Window  {
         id: questionDrawer
     }
 
+    QuestionDrawer {
+        id: subscriptionConsent
+        property bool approved: false
+        headerText: qsTr("Временно переключиться в Soft?")
+        descriptionText: qsTr("Для запроса к подписке все приложения смогут выходить в интернет напрямую. Служба вернёт Strict после запроса или через 30 секунд. При отмене защита останется включённой.")
+        yesButtonText: qsTr("Разрешить один раз")
+        noButtonText: qsTr("Отмена")
+        yesButtonFunction: function() {
+            subscriptionConsent.approved = true
+            subscriptionConsent.close()
+        }
+        noButtonFunction: function() { subscriptionConsent.close() }
+        onClosed: {
+            const allowed = approved
+            approved = false
+            SubscriptionUiController.confirmSubscriptionAccess(allowed)
+        }
+    }
+
     SubscriptionExpiredDrawer {
         id: subscriptionExpiredDrawer
     }
@@ -231,6 +250,13 @@ Window  {
 
     Connections {
         target: SubscriptionUiController
+
+        function onSubscriptionConsentNeeded() { subscriptionConsent.open() }
+        function onSubscriptionBusy(busy) { PageController.showBusyIndicator(busy) }
+        function onSubscriptionAccountReady(serverId) {
+            if (ServersUiController.processedServerId === serverId)
+                PageController.goToPage(PageEnum.PageSettingsApiServerInfo)
+        }
 
         function onSubscriptionExpiredOnServer() {
             subscriptionExpiredDrawer.open()

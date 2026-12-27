@@ -32,6 +32,22 @@ public:
         bool isRequired = false;
     };
 
+    struct PendingRequest {
+        QString serverId, serviceProtocol, endpoint;
+        ProtocolData protocolData;
+        QJsonObject payload, snapshot;
+        bool test = false;
+    };
+
+    bool isApiKeyExpired(const QString &serverId) const;
+    bool prepareUpdate(PendingRequest &req, const QString &serverId, const QString &serverCountryCode,
+                       bool isConnectEvent, const QString &requestedProtocol = {},
+                       const ProtocolData *reuse = nullptr, const QString &captchaId = {}, const QString &solution = {});
+    bool prepareAccount(PendingRequest &req, const QString &serverId);
+    QFuture<QPair<ErrorCode, QByteArray>> postPending(const PendingRequest &req);
+    ErrorCode finishUpdate(const PendingRequest &req, ErrorCode errorCode, const QByteArray &responseBody,
+                           CaptchaInfo *captchaInfoOut, ProtocolData *usedProtocolDataOut);
+
     explicit SubscriptionController(SecureServersRepository* serversRepository,
                                      SecureAppSettingsRepository* appSettingsRepository);
 
@@ -111,7 +127,7 @@ public:
 
 private:
     ErrorCode executeRequest(const QString &endpoint, const QJsonObject &apiPayload, QByteArray &responseBody, bool isTestPurchase = false);
-    bool isApiKeyExpired(const QString &serverId) const;
+
     
     ErrorCode extractServerConfigJsonFromResponse(const QByteArray &apiResponseBody, const QString &protocol,
                                                    const ProtocolData &protocolData, QJsonObject &serverConfigJson);

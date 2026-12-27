@@ -124,6 +124,8 @@ QString errorString(ErrorCode code) {
     case (ErrorCode::ApiConfigSslError): errorMessage = QObject::tr("SSL error occurred"); break;
     case (ErrorCode::ApiConfigTimeoutError): errorMessage = QObject::tr("Server response timeout on api request"); break;
     case (ErrorCode::ApiMissingAgwPublicKey): errorMessage = QObject::tr("Missing AGW public key"); break;
+    case (ErrorCode::ApiGatewayHtmlResponse): errorMessage = QObject::tr("Вместо ответа шлюза получена веб-страница. Попробуйте другую сеть или повторите позже."); break;
+    case (ErrorCode::ApiStrictRestoreFailed): errorMessage = QObject::tr("Служба не подтвердила возврат в Strict. Проверьте Kill Switch перед продолжением."); break;
     case (ErrorCode::ApiConfigDecryptionError): errorMessage = QObject::tr("Failed to decrypt response payload"); break;
     case (ErrorCode::ApiServicesMissingError): errorMessage = QObject::tr("Missing list of available services"); break;
     case (ErrorCode::ApiConfigLimitError): errorMessage = QObject::tr("The limit of allowed configurations per subscription has been exceeded"); break;

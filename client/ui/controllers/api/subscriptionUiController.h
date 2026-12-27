@@ -68,6 +68,10 @@ public slots:
     bool deactivateExternalDevice(const QString &serverId, const QString &uuid, const QString &serverCountryCode);
 
     void validateConfig();
+    void requestCountry(const QString &serverId, const QString &countryCode, const QString &name, bool reload, const QString &protocol);
+    void requestAccount(const QString &serverId);
+    void refreshAccountInBackground(const QString &serverId);
+    void confirmSubscriptionAccess(bool consent);
 
     void setCurrentProtocol(const QString &serverId, const QString &protocolName);
     bool isVlessProtocol(const QString &serverId);
@@ -89,6 +93,10 @@ public slots:
     void updateApiDevicesModel();
 
 signals:
+    void subscriptionConsentNeeded();
+    void subscriptionBusy(bool busy);
+    void subscriptionAccountReady(const QString &serverId);
+    void subscriptionRequestFinished();
     void configValidated(bool isValid);
     void errorOccurred(ErrorCode errorCode);
     void trialEmailError(const QString &message);
@@ -146,6 +154,21 @@ private:
 
         bool isPending = false;
     } m_captchaState;
+
+    struct SubscriptionAction {
+        CaptchaState state;
+        SubscriptionController::PendingRequest request;
+        bool account = false;
+        bool background = false;
+        bool retry = false;
+    };
+    SubscriptionAction m_pendingAction;
+    bool m_waitingForConsent = false;
+    bool m_requestActive = false;
+    bool needsSoftWindow() const;
+    void enqueueSubscription(SubscriptionAction action);
+    void startSubscription(bool temporarySoft);
+    void completeSubscription(const SubscriptionAction &action, ErrorCode error, const QByteArray &body);
 
 private:
     void emitUpdateSuccess(bool wasSubscriptionExpired, bool reloadServiceConfig, const QString &newCountryName);

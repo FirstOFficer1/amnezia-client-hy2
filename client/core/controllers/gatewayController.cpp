@@ -7,6 +7,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QThread>
+#include <QTimer>
+#include <QSharedPointer>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -139,11 +141,24 @@ amnezia::ErrorCode GatewayController::post(const QString &endpoint, const QJsonO
 QFuture<QPair<amnezia::ErrorCode, QByteArray>> GatewayController::postAsync(const QString &endpoint, const QJsonObject apiPayload)
 {
     prepareRequest();
-    return QtConcurrent::run(
-            [this, endpoint, apiPayload]() -> QPair<amnezia::ErrorCode, QByteArray> { return executePost(endpoint, apiPayload); });
+    auto cancel = QSharedPointer<agw_cancel_handle>(new agw_cancel_handle(agw_cancel_create()), [](agw_cancel_handle *handle) {
+        agw_cancel_destroy(*handle);
+        delete handle;
+    });
+    auto *deadline = new QTimer(this);
+    deadline->setSingleShot(true);
+    connect(deadline, &QTimer::timeout, this, [cancel] { agw_cancel_cancel(*cancel); });
+    deadline->start(24000);
+    auto future = QtConcurrent::run([this, endpoint, apiPayload, cancel]() {
+        return executePost(endpoint, apiPayload, *cancel);
+    });
+    auto *watcher = new QFutureWatcher<QPair<amnezia::ErrorCode, QByteArray>>(deadline);
+    connect(watcher, &QFutureWatcherBase::finished, deadline, &QObject::deleteLater);
+    watcher->setFuture(future);
+    return future;
 }
 
-QPair<amnezia::ErrorCode, QByteArray> GatewayController::executePost(const QString &endpoint, const QJsonObject &apiPayload)
+QPair<amnezia::ErrorCode, QByteArray> GatewayController::executePost(const QString &endpoint, const QJsonObject &apiPayload, agw_cancel_handle cancel)
 {
     if (m_client == 0) {
         return qMakePair(m_publicKeyMissing ? amnezia::ErrorCode::ApiMissingAgwPublicKey : amnezia::ErrorCode::ApiConfigDownloadError,
@@ -160,7 +175,7 @@ QPair<amnezia::ErrorCode, QByteArray> GatewayController::executePost(const QStri
     const QByteArray payload = QJsonDocument(apiPayload).toJson(QJsonDocument::Compact);
     const QByteArray optionsJson = QJsonDocument(options).toJson(QJsonDocument::Compact);
 
-    agw_result result = agw_post(m_client, path.toUtf8().constData(), payload.constData(), optionsJson.constData(), 0);
+    agw_result result = agw_post(m_client, path.toUtf8().constData(), payload.constData(), optionsJson.constData(), cancel);
 
     QByteArray responseBody;
     if (result.body != nullptr) {
@@ -176,6 +191,8 @@ QPair<amnezia::ErrorCode, QByteArray> GatewayController::executePost(const QStri
     logAgwTrace(path, code, trace);
     persistState();
 
+    if (code == AGW_ERR_DECRYPT && trace.contains(QStringLiteral("html instead of an answer")))
+        return qMakePair(amnezia::ErrorCode::ApiGatewayHtmlResponse, QByteArray());
     return qMakePair(mapResultCode(code, responseBody), responseBody);
 }
 
@@ -199,7 +216,7 @@ void GatewayController::prepareRequest()
     QThread::msleep(10);
 #endif
 
-#ifdef AMNEZIA_DESKTOP
+#if defined(AMNEZIA_DESKTOP) && !defined(Q_OS_WIN)
     if (!m_isStrictKillSwitchEnabled) {
         return;
     }

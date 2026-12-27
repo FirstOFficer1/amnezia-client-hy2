@@ -2,6 +2,7 @@
 
 
 #include <QApplication>
+#include <QTimer>
 #include <QHostAddress>
 #include <QRegularExpression>
 #include <algorithm>
@@ -67,8 +68,45 @@ bool KillSwitch::init()
     return true;
 }
 
+bool KillSwitch::subscriptionSoftWindow(bool begin)
+{
+#ifdef Q_OS_WIN
+    if (!begin) {
+        if (!m_subscriptionWindow)
+            return true;
+        if (!disableAllTraffic()) {
+            const auto generation = m_subscriptionGeneration;
+            QTimer::singleShot(1000, this, [this, generation] {
+                if (m_subscriptionWindow && generation == m_subscriptionGeneration)
+                    subscriptionSoftWindow(false);
+            });
+            return false;
+        }
+        m_subscriptionWindow = false;
+        return true;
+    }
+    if (m_subscriptionWindow || !isStrictKillSwitchEnabled())
+        return false;
+    auto *firewall = WindowsFirewall::create(this);
+    if (!firewall || !firewall->replaceStrictPolicy(false))
+        return false;
+    m_subscriptionWindow = true;
+    const auto generation = ++m_subscriptionGeneration;
+    QTimer::singleShot(30000, Qt::PreciseTimer, this, [this, generation] {
+        if (generation == m_subscriptionGeneration && m_subscriptionWindow)
+            subscriptionSoftWindow(false);
+    });
+    return true;
+#else
+    Q_UNUSED(begin)
+    return false;
+#endif
+}
+
 bool KillSwitch::refresh(bool enabled)
 {
+    if (m_subscriptionWindow && !subscriptionSoftWindow(false))
+        return false;
 #ifdef Q_OS_WIN
     QSettings RegHLM("HKEY_LOCAL_MACHINE\\Software\\" + QString(ORGANIZATION_NAME)
                              + "\\" + QString(APPLICATION_NAME), QSettings::NativeFormat);
@@ -319,6 +357,8 @@ bool KillSwitch::enablePeerTraffic(const QJsonObject &configStr) {
 }
 
 bool KillSwitch::enableKillSwitch(const QJsonObject &configStr, int vpnAdapterIndex) {
+    if (m_subscriptionWindow && !subscriptionSoftWindow(false))
+        return false;
 #ifdef Q_OS_WIN
     auto *firewall = WindowsFirewall::create(this);
     if (!firewall || vpnAdapterIndex < 0)

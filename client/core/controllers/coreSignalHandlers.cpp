@@ -288,7 +288,7 @@ void CoreSignalHandlers::initSubscriptionRefreshHandler()
     connect(m_coreController->m_subscriptionUiController, &SubscriptionUiController::subscriptionRefreshNeeded, this, [this]() {
         const QString defaultServerId = m_coreController->m_serversController->getDefaultServerId();
         if (!defaultServerId.isEmpty()) {
-            m_coreController->m_subscriptionUiController->getAccountInfo(defaultServerId, false);
+            m_coreController->m_subscriptionUiController->refreshAccountInBackground(defaultServerId);
         }
     });
 }

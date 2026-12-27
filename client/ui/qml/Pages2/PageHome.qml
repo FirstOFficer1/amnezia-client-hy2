@@ -41,14 +41,7 @@ PageType {
             if (ServersUiController.isServerCountrySelectionAvailable(ServersUiController.processedServerId)) {
                 PageController.goToPage(PageEnum.PageSettingsApiAvailableCountries)
             } else {
-                PageController.showBusyIndicator(true)
-                let result = SubscriptionUiController.getAccountInfo(ServersUiController.processedServerId, false)
-                PageController.showBusyIndicator(false)
-                if (!result) {
-                    return
-                }
-
-                PageController.goToPage(PageEnum.PageSettingsApiServerInfo)
+                SubscriptionUiController.requestAccount(ServersUiController.processedServerId)
             }
         } else {
             PageController.goToPage(PageEnum.PageSettingsServerInfo)
@@ -73,6 +66,11 @@ PageType {
         case "vless": return "VLESS"
         default: return protocol || ""
         }
+    }
+
+    Connections {
+        target: SubscriptionUiController
+        function onSubscriptionRequestFinished() { root.updateApiProtocolState() }
     }
 
     Component.onCompleted: {
@@ -522,14 +520,8 @@ PageType {
                             return
                         }
 
-                        PageController.showBusyIndicator(true)
                         ServersUiController.setProcessedServerId(ServersUiController.defaultServerId)
-                        SubscriptionUiController.setCurrentProtocol(ServersUiController.defaultServerId, modelData)
-                        if (!SubscriptionUiController.updateServiceFromGateway(ServersUiController.defaultServerId, "", "", true)) {
-                            SubscriptionUiController.setCurrentProtocol(ServersUiController.defaultServerId, root.apiCurrentProtocol)
-                        }
-                        root.updateApiProtocolState()
-                        PageController.showBusyIndicator(false)
+                        SubscriptionUiController.requestCountry(ServersUiController.defaultServerId, "", "", true, modelData)
                     }
                 }
             }

@@ -93,6 +93,7 @@ jobs:
             sys.exit("Pinned AGW public key missing or changed")
         PY
         python check-agw.py upstream.apk > agw-public.b64
+        python "$GITHUB_WORKSPACE/.github/scripts/check_agw_storages.py" upstream.apk "$GITHUB_ENV"
         rm upstream.apk
         key=$(tr -d '\r\n' < agw-public.b64)
         echo "::add-mask::$key"
@@ -115,6 +116,8 @@ jobs:
         if ($p.ExitCode -ne 0) { throw "MSI validation failed $($p.ExitCode)" }
         $env:CHECK_ROOT = $target
         python -c "import os,pathlib; key=os.environ['PROD_AGW_PUBLIC_KEY_B64'].encode(); files=pathlib.Path(os.environ['CHECK_ROOT']).rglob('*.exe'); assert any(key in (data:=p.read_bytes()) and b'HY2_STAGE_ATTACH' in data for p in files)"
+        if ($LASTEXITCODE) { exit 1 }
+        python .github/scripts/check_agw_storages.py "$target"
         if ($LASTEXITCODE) { exit 1 }
         Get-FileHash $msi.FullName
     - uses: actions/upload-artifact@v4

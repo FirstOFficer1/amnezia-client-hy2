@@ -122,6 +122,8 @@ namespace amnezia
         ApiPurchasePendingError = 1122,
         ApiAccountSessionError = 1126,
         ApiEmailSignInRequiredError = 1127,
+        ApiGatewayHtmlResponse = 1128,
+        ApiStrictRestoreFailed = 1129,
 
         // QFile errors
         OpenError = 1200,

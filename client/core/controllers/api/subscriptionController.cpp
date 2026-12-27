@@ -401,12 +401,24 @@ ErrorCode SubscriptionController::importTrialFromGateway(const QString &userCoun
 ErrorCode SubscriptionController::updateServiceFromGateway(const QString &serverId, const QString &serverCountryCode, bool isConnectEvent,
                                                            CaptchaInfo *captchaInfoOut, ProtocolData *usedProtocolDataOut)
 {
+    PendingRequest req;
+    if (!prepareUpdate(req, serverId, serverCountryCode, isConnectEvent))
+        return ErrorCode::InternalError;
+    QByteArray responseBody;
+    auto error = executeRequest(req.endpoint, req.payload, responseBody, req.test);
+    return finishUpdate(req, error, responseBody, captchaInfoOut, usedProtocolDataOut);
+}
+
+bool SubscriptionController::prepareUpdate(PendingRequest &req, const QString &serverId, const QString &serverCountryCode,
+                                           bool isConnectEvent, const QString &requestedProtocol,
+                                           const ProtocolData *reuse, const QString &captchaId, const QString &solution)
+{
     auto apiV2 = m_serversRepository->apiV2Config(serverId);
     if (!apiV2.has_value()) {
-        return ErrorCode::InternalError;
+        return false;
     }
     const bool isTestPurchase = apiV2->apiConfig.isTestPurchase;
-    QString serviceProtocol = apiV2->serviceProtocol();
+    QString serviceProtocol = requestedProtocol.isEmpty() ? apiV2->serviceProtocol() : requestedProtocol;
 
     if (!serverCountryCode.isEmpty()) {
         const auto availableCountries = apiV2->apiConfig.availableCountries;
@@ -424,7 +436,7 @@ ErrorCode SubscriptionController::updateServiceFromGateway(const QString &server
         }
     }
 
-    ProtocolData protocolData = generateProtocolData(serviceProtocol);
+    ProtocolData protocolData = reuse ? *reuse : generateProtocolData(serviceProtocol);
 
     QJsonObject apiPayload = GatewayPayloadBuilder(m_appSettingsRepository)
                                      .addField(apiDefs::key::userCountryCode, apiV2->apiConfig.userCountryCode)
@@ -435,11 +447,38 @@ ErrorCode SubscriptionController::updateServiceFromGateway(const QString &server
                                      .addField(apiDefs::key::authData, apiV2->authData.toJson())
                                      .addField(apiDefs::key::isConnectEvent, isConnectEvent ? QJsonValue(true) : QJsonValue())
                                      .build();
+    if (!captchaId.isEmpty()) {
+        apiPayload.insert(apiDefs::key::captchaId, captchaId);
+        apiPayload.insert(apiDefs::key::captchaSolution, normalizeCaptchaSolution(solution));
+    }
+    req = { serverId, serviceProtocol, QStringLiteral("%1v1/config"), protocolData, apiPayload, apiV2->toJson(), isTestPurchase };
+    return true;
+}
 
-    QByteArray responseBody;
-    ErrorCode errorCode = executeRequest(QString("%1v1/config"), apiPayload, responseBody, isTestPurchase);
+QFuture<QPair<ErrorCode, QByteArray>> SubscriptionController::postPending(const PendingRequest &req)
+{
+    auto gateway = QSharedPointer<GatewayController>::create(
+        m_appSettingsRepository->gatewayEnvironment(req.test), apiDefs::requestTimeoutMsecs,
+        m_appSettingsRepository->isStrictKillSwitchEnabled(), m_appSettingsRepository);
+    auto future = gateway->postAsync(req.endpoint, req.payload);
+    auto *keeper = new QFutureWatcher<QPair<ErrorCode, QByteArray>>();
+    QObject::connect(keeper, &QFutureWatcherBase::finished, keeper, [keeper, gateway] { keeper->deleteLater(); });
+    keeper->setFuture(future);
+    return future;
+}
+
+ErrorCode SubscriptionController::finishUpdate(const PendingRequest &req, ErrorCode errorCode, const QByteArray &responseBody,
+                                               CaptchaInfo *captchaInfoOut, ProtocolData *usedProtocolDataOut)
+{
+    const auto &serverId = req.serverId;
+    const auto &protocolData = req.protocolData;
+    const auto &serviceProtocol = req.serviceProtocol;
+    auto apiV2 = m_serversRepository->apiV2Config(serverId);
+    if (!apiV2 || apiV2->toJson() != req.snapshot)
+        return ErrorCode::InternalError;
     if (errorCode != ErrorCode::NoError) {
-        if (errorCode == ErrorCode::ApiCaptchaRequiredError && captchaInfoOut) {
+        if ((errorCode == ErrorCode::ApiCaptchaRequiredError || errorCode == ErrorCode::ApiCaptchaInvalidError
+             || errorCode == ErrorCode::ApiCaptchaRefreshError) && captchaInfoOut) {
             if (fillCaptchaInfoFromResponse(responseBody, *captchaInfoOut) && usedProtocolDataOut) {
                 *usedProtocolDataOut = protocolData;
             }
@@ -849,11 +888,11 @@ QStringList SubscriptionController::availableProtocols(const QString &serverId) 
     return protocols;
 }
 
-ErrorCode SubscriptionController::getAccountInfo(const QString &serverId, QJsonObject &accountInfo)
+bool SubscriptionController::prepareAccount(PendingRequest &req, const QString &serverId)
 {
     auto apiV2Opt = m_serversRepository->apiV2Config(serverId);
     if (!apiV2Opt.has_value()) {
-        return ErrorCode::InternalError;
+        return false;
     }
 
     const ApiV2ServerConfig* apiV2 = &apiV2Opt.value();
@@ -866,9 +905,17 @@ ErrorCode SubscriptionController::getAccountInfo(const QString &serverId, QJsonO
                                      .addField(apiDefs::key::cliVersion, QString(APP_VERSION))
                                      .addField(apiDefs::key::subscriptionStatus, getSubscriptionStatusForRenewal(apiV2->apiConfig))
                                      .build();
+    req = { serverId, {}, QStringLiteral("%1v1/account_info"), {}, apiPayload, apiV2->toJson(), isTestPurchase };
+    return true;
+}
 
+ErrorCode SubscriptionController::getAccountInfo(const QString &serverId, QJsonObject &accountInfo)
+{
+    PendingRequest req;
+    if (!prepareAccount(req, serverId))
+        return ErrorCode::InternalError;
     QByteArray responseBody;
-    ErrorCode errorCode = executeRequest(QString("%1v1/account_info"), apiPayload, responseBody, isTestPurchase);
+    ErrorCode errorCode = executeRequest(req.endpoint, req.payload, responseBody, req.test);
     if (errorCode != ErrorCode::NoError) {
         return errorCode;
     }
