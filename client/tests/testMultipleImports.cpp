@@ -111,9 +111,10 @@ private slots:
         const auto result = m_coreController->m_importCoreController->extractConfigFromData(link);
         QCOMPARE(result.errorCode, ErrorCode::NoError);
         QCOMPARE(result.config.value(configKey::hostName).toString(), host);
-        QCOMPARE(result.config.value(configKey::defaultContainer).toString(), QStringLiteral("amnezia-xray"));
+        QCOMPARE(result.config.value(configKey::defaultContainer).toString(), QStringLiteral("amnezia-hy2"));
         QVERIFY(result.config.value(configKey::description).toString().startsWith(QStringLiteral("Hysteria 2")));
         const QJsonObject container = result.config.value(configKey::containers).toArray().first().toObject();
+        QCOMPARE(container.value(configKey::container).toString(), QStringLiteral("amnezia-hy2"));
         const QJsonObject profile = container.value(configKey::xray).toObject();
         QVERIFY(profile.value(configKey::isThirdPartyConfig).toBool());
         const QJsonObject native = QJsonDocument::fromJson(

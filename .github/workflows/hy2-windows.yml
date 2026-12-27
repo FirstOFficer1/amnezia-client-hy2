@@ -1,0 +1,131 @@
+name: Hysteria 2 Windows x64
+on:
+  push:
+    branches: [experimental/hysteria2-windows]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hy2-windows-x64
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      QT_VERSION: '6.10.1'
+    steps:
+    - name: 'Get sources'
+      uses: actions/checkout@v4
+      with:
+        submodules: 'true'
+        fetch-depth: 10
+
+    - name: 'Install Qt'
+      uses: jurplel/install-qt-action@v4.3.1
+      with:
+        version: ${{ env.QT_VERSION }}
+        host: 'windows'
+        target: 'desktop'
+        arch: 'win64_msvc2022_64'
+        modules: 'qtremoteobjects qt5compat qtshadertools qthttpserver qtwebsockets'
+        dir: ${{ runner.temp }}
+        setup-python: 'true'
+
+        set-env: 'true'
+
+        py7zrversion: '==0.22.*'
+
+
+    - name: 'Setup mvsc'
+      uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: 'x64'
+
+    - name: 'Setup .NET SDK'
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+
+    - name: 'Install WiX Toolset'
+      shell: powershell
+      run: |
+        dotnet tool install --global wix --version 4.0.6
+        wix extension add -g WixToolset.UI.wixext/4.0.6
+        wix extension add -g WixToolset.Util.wixext/4.0.6
+        wix extension list -g
+        $wixBinDir = Join-Path $env:USERPROFILE ".dotnet\tools"
+        echo "WIX_BIN_DIR=$wixBinDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+    - name: 'Setup python'
+      uses: actions/setup-python@v6
+      with:
+        python-version: 3.14
+
+    - name: 'Install conan'
+      run: pip install "conan==2.28.0"
+
+    - name: Verify the production AGW public key against upstream
+      shell: bash
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 --proto '=https' 'https://github.com/amnezia-vpn/amnezia-client/releases/download/5.1.1.10/AmneziaVPN_5.1.1.10_android11%2B_arm64-v8a.apk' -o upstream.apk
+        echo '35a7f15db595db2c4a5adb67a5dfd9f0c5a3a84feb55c53df8feaf57139066a9  upstream.apk' | sha256sum --check
+        cat > check-agw.py <<'PY'
+        import base64
+        import hashlib
+        import re
+        import subprocess
+        import sys
+        import zipfile
+
+        expected = "8c470f207d071799be894e5562a171da73400268a195a32106e7fd56fe30bc36"
+        with zipfile.ZipFile(sys.argv[1]) as apk:
+            client = apk.read("lib/arm64-v8a/libAmneziaVPN_arm64-v8a.so")
+        for match in re.finditer(rb"LS0tLS1CRUdJTiBQVUJMSUMgS0VZ[A-Za-z0-9+/=]+", client):
+            pem = base64.b64decode(match.group(), validate=True)
+            if hashlib.sha256(pem).hexdigest() != expected:
+                continue
+            subprocess.run(["openssl", "pkey", "-pubin", "-noout"], input=pem, check=True)
+            print(match.group().decode("ascii"))
+            break
+        else:
+            sys.exit("Pinned AGW public key missing or changed")
+        PY
+        python check-agw.py upstream.apk > agw-public.b64
+        rm upstream.apk
+        key=$(tr -d '\r\n' < agw-public.b64)
+        echo "::add-mask::$key"
+        echo "PROD_AGW_PUBLIC_KEY_B64=$key" >> "$GITHUB_ENV"
+    - name: Build Windows x64 and package MSI
+      shell: cmd
+      env:
+        QT_INSTALL_DIR: ${{ runner.temp }}
+        AMNEZIA_BUILD_TESTS: 'ON'
+      run: |
+        set "WIX_ROOT_PATH=%USERPROFILE%\.dotnet\tools"
+        set "CL=/utf-8"
+        call deploy\build.bat --installer wix
+    - name: Verify the packaged client and AGW key
+      shell: pwsh
+      run: |
+        $msi = Get-Item deploy/build/AmneziaVPN_*_windows_x64.msi
+        $target = Join-Path $env:RUNNER_TEMP 'msi-check'
+        $p = Start-Process msiexec.exe -ArgumentList "/a `"$($msi.FullName)`" /qn TARGETDIR=`"$target`"" -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw "MSI validation failed $($p.ExitCode)" }
+        $env:CHECK_ROOT = $target
+        python -c "import os,pathlib; key=os.environ['PROD_AGW_PUBLIC_KEY_B64'].encode(); files=pathlib.Path(os.environ['CHECK_ROOT']).rglob('*.exe'); assert any(key in (data:=p.read_bytes()) and b'HY2_STAGE_ATTACH' in data for p in files)"
+        if ($LASTEXITCODE) { exit 1 }
+        Get-FileHash $msi.FullName
+    - uses: actions/upload-artifact@v4
+      with:
+        name: AmneziaVPN-HY2-AGW-windows-x64
+        path: deploy/build/AmneziaVPN_*_windows_x64.msi
+        if-no-files-found: error
+        retention-days: 7
+    - name: Test protocol imports, settings and server selection
+      shell: cmd
+      run: |
+        set QT_FORCE_STDERR_LOGGING=1
+        set "PATH=%CD%\client\3rd-prebuilt\deploy-prebuilt\windows\x64;%CD%\deploy\build\client\Release;%PATH%"
+        ctest --test-dir deploy\build\client\tests -C Release -R "MultipleImportsTest|DefaultServerChangeTest|XraySerializationTest|SettingsSignalsTest|ServersModelSyncTest|BackupExportImportTest" --output-on-failure --no-tests=error --timeout 240
