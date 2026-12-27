@@ -9,6 +9,7 @@
 #include <QTest>
 
 #include "utils/testCoreController.h"
+#include "core/controllers/selfhosted/installController.h"
 #include "core/models/serverDescription.h"
 #include "core/utils/constants/configKeys.h"
 #include "ui/models/serversModel.h"
@@ -75,6 +76,26 @@ private slots:
         }
     }
 
+
+    void testHysteria2Discovery() {
+        const QString host = QStringLiteral("192.0.2.1");
+        const QString response = QStringLiteral("HY2_STAGE_ATTACH\r\nHY2_OK_") + QString(64, QLatin1Char('a'))
+                + QStringLiteral("_8443\r\n");
+        const auto link = InstallController::hy2LinkFromResponse(host, 8443, response);
+        QVERIFY(!link.isEmpty());
+        QVERIFY(InstallController::hy2LinkFromResponse(host, 0, response) == link);
+        QVERIFY(InstallController::hy2LinkFromResponse(host, 443, response).isEmpty());
+        QVERIFY(InstallController::hy2LinkFromResponse(host, 0, QStringLiteral("HY2_STAGE_ATTACH")).isEmpty());
+        QVERIFY(InstallController::hy2LinkFromResponse(host, 0, response.left(40)).isEmpty());
+        const auto result = m_coreController->m_importCoreController->extractConfigFromData(link);
+        QCOMPARE(result.errorCode, ErrorCode::NoError);
+        const auto entries = result.config.value(configKey::containers).toArray();
+        QCOMPARE(entries.size(), 1);
+        const auto tunnel = ContainerConfig::fromJson(entries.first().toObject());
+        QVERIFY(tunnel.container == DockerContainer::Hy2);
+        QVERIFY(tunnel.protocolConfig.hasClientConfig());
+        QVERIFY(ContainerConfig::fromJson(tunnel.toJson()).protocolConfig.hasClientConfig());
+    }
 
     void testHysteria2Import_data() {
         QTest::addColumn<QString>("link");

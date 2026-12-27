@@ -9,7 +9,7 @@ import "../Controls2/TextTypes"
 ColumnLayout {
     id: root
 
-    property bool expanded: false
+    property real expansionProgress: 0
     property bool pressed: false
     property bool outdatedWarningVisible: false
     property bool protocolSelectionVisible: false
@@ -45,7 +45,7 @@ ColumnLayout {
         IconButtonType {
             id: chevron
 
-            visible: !root.expanded
+            rotation: 180 * root.expansionProgress
 
             hoverEnabled: false
             down: pressed || root.pressed
@@ -60,7 +60,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.maximumWidth: implicitWidth
         Layout.alignment: Qt.AlignHCenter
-        Layout.topMargin: root.expanded ? 8 : 6
+        Layout.topMargin: 6
         Layout.leftMargin: 16
         Layout.rightMargin: 16
         Layout.bottomMargin: (root.outdatedWarningVisible || root.protocolSelectionVisible) ? 8 : 16
@@ -74,7 +74,7 @@ ColumnLayout {
         leftImageColor: AmneziaStyle.color.transparent
         leftImageWidth: 20
         leftImageHeight: 15
-        rightImageSource: enabled ? (root.expanded ? "qrc:/images/controls/chevron-down.svg" : "qrc:/images/controls/chevron-right.svg") : ""
+        rightImageSource: enabled ? "qrc:/images/controls/chevron-right.svg" : ""
 
         onClicked: root.serverInfoRequested()
     }

@@ -797,11 +797,9 @@ void InstallUiController::installHysteria2(const QString &serverId, int port, bo
         m_hy2Busy = false;
         emit hy2BusyChanged();
         const QString last = output.section('\n', -1).trimmed();
-        const auto match = QRegularExpression(QStringLiteral("^HY2_OK_([0-9a-f]{64})_([1-9][0-9]{0,4})$")).match(last);
+        const auto link = InstallController::hy2LinkFromResponse(ip, port, output);
         QString message;
-        if (match.hasMatch() && match.captured(2).toInt() <= 65535
-            && (!port || port == match.captured(2).toInt())) {
-            const QString link = QStringLiteral("hy2://%1@%2:%3").arg(match.captured(1), ip, match.captured(2));
+        if (!link.isEmpty()) {
             if (m_installController->saveHy2Profile(serverId, link, mergePrevious)) {
                 emit installContainerFinished(tr("Hysteria 2 добавлена в протоколы сервера"), false);
                 return;
@@ -829,6 +827,9 @@ void InstallUiController::installHysteria2(const QString &serverId, int port, bo
         emit hy2Result(serverId, message);
     });
     watcher->setFuture(QtConcurrent::run([credentials, ip, port]() -> QString {
+        SshSession ssh;
+        if (port == 0)
+            return InstallController::readInstalledHy2(credentials, ssh);
         // SshSession logs commands. Only send the static script and validated endpoint.
         const QByteArray script = R"HY2(
 set -Eeuo pipefail
@@ -838,23 +839,6 @@ port=$2
 dir=/opt/amnezia-hy2
 name=amnezia-hy2
 unit=/etc/systemd/system/$name-renew
-# Port zero is read-only recovery of a previously provisioned endpoint.
-if [[ $port == 0 ]]; then
-    echo HY2_STAGE_ATTACH
-    exec 9>/run/amnezia-hy2.lock
-    flock -sn 9
-    [[ $EUID == 0 && ! -L $dir && -f $dir/.managed-v1 && $(stat -c %u:%a "$dir") == 0:700 ]]
-    cd "$dir"
-    read -r stored port < endpoint
-    [[ $stored == "$ip" && $port =~ ^[1-9][0-9]{0,4}$ ]]
-    (( port <= 65535 ))
-    [[ $(docker inspect -f '{{.State.Status}}' "$name") == running ]]
-    [[ $(docker inspect -f '{{index .Config.Labels "org.amnezia.hy2"}}' "$name") == "$ip:$port" ]]
-    password=$(cat token)
-    [[ $password =~ ^[a-f0-9]{64}$ ]]
-    echo "HY2_OK_${password}_$port"
-    exit 0
-fi
 echo HY2_STAGE_PREFLIGHT
 [[ $EUID == 0 && $ip =~ ^[0-9.]+$ && $port =~ ^[1-9][0-9]{0,4}$ ]]
 (( port <= 65535 ))
@@ -967,7 +951,6 @@ echo "HY2_OK_${password}_$port"
         const QString sudoPrefix = credentials.userName == "root" ? QString() : QStringLiteral("sudo -n ");
         const QString cmd = QStringLiteral("echo %1 | base64 -d | %2bash -s -- %3 %4")
                 .arg(QString::fromLatin1(script.toBase64()), sudoPrefix, ip).arg(port);
-        SshSession ssh;
         QString output;
         const auto error = ssh.runScript(credentials, cmd, [&output](const QString &chunk, libssh::Client &) {
             output = (output + chunk).right(2048);

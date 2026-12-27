@@ -28,6 +28,8 @@ class InstallController : public QObject
     Q_OBJECT
 
 public:
+    static QString readInstalledHy2(const ServerCredentials &credentials, SshSession &ssh);
+    static QString hy2LinkFromResponse(const QString &host, int expectedPort, const QString &response);
     bool saveHy2Profile(const QString &serverId, const QString &link, bool mergePrevious);
     explicit InstallController(SecureServersRepository* serversRepository,
                               SecureAppSettingsRepository* appSettingsRepository,

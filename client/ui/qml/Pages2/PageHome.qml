@@ -209,6 +209,7 @@ PageType {
         anchors.bottom: parent.bottom
 
         height: drawer.contentTopOffset + collapsedSummary.height
+        opacity: drawer.visible ? 0 : 1
 
         Rectangle {
             anchors.fill: parent
@@ -254,6 +255,11 @@ PageType {
                     drawer.dragTo(drawer.closedY + mouse.y - pressY)
                 }
             }
+            onCanceled: {
+                if (dragStarted && drawer.externalDrag) {
+                    drawer.endDrag()
+                }
+            }
             onReleased: {
                 if (dragStarted) {
                     drawer.endDrag()
@@ -274,7 +280,6 @@ PageType {
             anchors.left: parent.left
             anchors.right: parent.right
 
-            expanded: false
             pressed: collapsedBarMouseArea.pressed
             outdatedWarningVisible: root.isOutdatedAwgWarningVisible
             protocolSelectionVisible: root.isApiProtocolSelectionVisible
@@ -305,7 +310,9 @@ PageType {
                 anchors.left: parent.left
                 anchors.right: parent.right
 
-                expanded: true
+                expansionProgress: drawer.progress
+                outdatedWarningVisible: root.isOutdatedAwgWarningVisible
+                onExpandRequested: drawer.close()
                 protocolSelectionVisible: root.isApiProtocolSelectionVisible
                 protocolSelectable: root.apiAvailableProtocols.length > 1
                 protocolText: root.protocolDisplayName(root.apiAvailableProtocols.length > 1 ? root.apiCurrentProtocol : root.apiAvailableProtocols[0])

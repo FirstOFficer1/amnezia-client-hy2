@@ -10,6 +10,7 @@
 #include <QDebug>
 #include <QEventLoop>
 #include <QFutureWatcher>
+#include <QHostAddress>
 #include <QRegularExpression>
 #include <QThread>
 #include <QtConcurrent>
@@ -565,6 +566,8 @@ ErrorCode InstallController::prepareContainerConfig(DockerContainer container, c
     }
 
     if (ContainerUtils::containerService(container) != ServiceType::Other) {
+        if (container == DockerContainer::Hy2)
+            return containerConfig.protocolConfig.hasClientConfig() ? ErrorCode::NoError : ErrorCode::InternalError;
         if ((container == DockerContainer::Xray || container == DockerContainer::SSXray)
             && containerConfig.protocolConfig.hasClientConfig()) {
             return ErrorCode::NoError;
@@ -593,7 +596,7 @@ ErrorCode InstallController::prepareContainerConfig(DockerContainer container, c
 void InstallController::adminAppendRequested(const QString &serverId, DockerContainer container,
                                              const ContainerConfig &containerConfig, const QString &clientName)
 {
-    if (container == DockerContainer::Xray) {
+    if (container == DockerContainer::Xray || container == DockerContainer::Hy2) {
         return;
     }
     if (ContainerUtils::containerService(container) == ServiceType::Other
@@ -1942,21 +1945,66 @@ void InstallController::updateContainerConfigAfterInstallation(DockerContainer c
     }
 }
 
+QString InstallController::readInstalledHy2(const ServerCredentials &credentials, SshSession &ssh)
+{
+    const QHostAddress address(credentials.hostName);
+    if (address.protocol() != QAbstractSocket::IPv4Protocol || address.toString() != credentials.hostName)
+        return {};
+    const QByteArray script = R"HY2(
+set -Eeuo pipefail
+umask 077
+ip=$1
+dir=/opt/amnezia-hy2
+name=amnezia-hy2
+echo HY2_STAGE_ATTACH
+exec 9>/run/amnezia-hy2.lock
+flock -sn 9
+[[ $EUID == 0 && ! -L $dir && -f $dir/.managed-v1 && $(stat -c %u:%a "$dir") == 0:700 ]]
+cd "$dir"
+read -r stored port < endpoint
+[[ $stored == "$ip" && $port =~ ^[1-9][0-9]{0,4}$ ]]
+(( port <= 65535 ))
+[[ $(docker inspect -f '{{.State.Status}}' "$name") == running ]]
+[[ $(docker inspect -f '{{index .Config.Labels "org.amnezia.hy2"}}' "$name") == "$ip:$port" ]]
+password=$(cat token)
+[[ $password =~ ^[a-f0-9]{64}$ ]]
+echo "HY2_OK_${password}_$port"
+)HY2";
+    const QString prefix = credentials.userName == "root" ? QString() : QStringLiteral("sudo -n ");
+    const QString command = QStringLiteral("echo %1 | base64 -d | %2bash -s -- %3")
+                                    .arg(QString::fromLatin1(script.toBase64()), prefix, address.toString());
+    QString output;
+    const auto error = ssh.runScript(credentials, command, [&output](const QString &chunk, libssh::Client &) {
+        output = (output + chunk).right(2048);
+        return ErrorCode::NoError;
+    });
+    return error == ErrorCode::NoError ? output : QString();
+}
+
+QString InstallController::hy2LinkFromResponse(const QString &host, int expectedPort, const QString &response)
+{
+    static const QRegularExpression success(QStringLiteral("^HY2_OK_([0-9a-f]{64})_([1-9][0-9]{0,4})$"));
+    const auto match = success.match(response.trimmed().section('\n', -1).trimmed());
+    if (!match.hasMatch())
+        return {};
+    const int port = match.captured(2).toInt();
+    if (port > 65535 || (expectedPort != 0 && port != expectedPort))
+        return {};
+    return QStringLiteral("hy2://%1@%2:%3").arg(match.captured(1), host).arg(port);
+}
+
 ErrorCode InstallController::getAlreadyInstalledContainers(const ServerCredentials &credentials,
                                                            QMap<DockerContainer, ContainerConfig> &installedContainers, SshSession &sshSession)
 {
     QString stdOut;
     auto cbReadStdOut = [&](const QString &data, libssh::Client &) {
-        stdOut += data + "\n";
-        return ErrorCode::NoError;
-    };
-    auto cbReadStdErr = [&](const QString &data, libssh::Client &) {
-        stdOut += data + "\n";
+        stdOut += data;
         return ErrorCode::NoError;
     };
 
-    QString script = QString("sudo docker ps --format '{{.Names}} {{.Ports}}'");
-    ErrorCode errorCode = sshSession.runScript(credentials, script, cbReadStdOut, cbReadStdErr);
+    const QString script = (credentials.userName == "root" ? QString() : QStringLiteral("sudo -n "))
+            + QStringLiteral("docker ps --format '{{.Names}} {{.Ports}}'");
+    ErrorCode errorCode = sshSession.runScript(credentials, script, cbReadStdOut);
     if (errorCode != ErrorCode::NoError) {
         return errorCode;
     }
@@ -1977,9 +2025,25 @@ ErrorCode InstallController::getAlreadyInstalledContainers(const ServerCredentia
             QString transportProtoStr = containerAndPortMatch.captured(3);
             DockerContainer container = ContainerUtils::containerFromString(name);
 
-            // The generic installer cannot extract HY2 credentials from Docker port mappings.
-            if (container == DockerContainer::None || container == DockerContainer::Hy2
-                || ContainerUtils::isUnsupportedContainer(container)) {
+            if (container == DockerContainer::Hy2) {
+                if (transportProtoStr != "udp" || !containerInfo.startsWith("amnezia-hy2 ")
+                    || !ContainerUtils::isSupportedByCurrentPlatform(container))
+                    continue;
+                const auto response = readInstalledHy2(credentials, sshSession);
+                const auto link = hy2LinkFromResponse(credentials.hostName, portStr.toInt(), response);
+                if (link.isEmpty())
+                    continue;
+                ImportController importer(m_serversRepository, m_appSettingsRepository);
+                const auto parsed = importer.extractConfigFromData(link).config;
+                const auto entries = parsed.value(configKey::containers).toArray();
+                if (entries.size() != 1)
+                    continue;
+                const auto tunnel = ContainerConfig::fromJson(entries.first().toObject());
+                if (tunnel.container == container && tunnel.protocolConfig.hasClientConfig())
+                    installedContainers.insert(container, tunnel);
+                continue;
+            }
+            if (container == DockerContainer::None || ContainerUtils::isUnsupportedContainer(container)) {
                 continue;
             }
 

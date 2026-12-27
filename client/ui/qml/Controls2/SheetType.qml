@@ -30,6 +30,7 @@ Popup {
     property bool reopenWithParent: false
 
     function beginDrag() {
+        settleAnimation.stop()
         externalDrag = true
         sheet.y = closedY
         open()
@@ -60,12 +61,17 @@ Popup {
     background: null
 
     enter: Transition {
-        enabled: !root.externalDrag
-        NumberAnimation { target: sheet; property: "y"; from: root.closedY; to: root.openedY; duration: 200 }
+        NumberAnimation {
+            target: sheet
+            property: "y"
+            to: root.externalDrag ? root.closedY : root.openedY
+            duration: root.externalDrag ? 0 : 240
+            easing.type: Easing.OutCubic
+        }
     }
 
     exit: Transition {
-        NumberAnimation { target: sheet; property: "y"; to: root.closedY; duration: 200 }
+        NumberAnimation { target: sheet; property: "y"; to: root.closedY; duration: 210; easing.type: Easing.InOutQuad }
     }
 
     onOpenedYChanged: {
@@ -80,6 +86,14 @@ Popup {
         }
     }
 
+    onAboutToHide: settleAnimation.stop()
+
+    onClosedYChanged: {
+        if (!visible) {
+            sheet.y = closedY
+        }
+    }
+
     onAboutToShow: {
         if (PageController.getInitialPageNavigationBarColor() !== root.navigationBarColor) {
             PageController.updateNavigationBarColor(root.navigationBarColor)
@@ -87,6 +101,7 @@ Popup {
     }
 
     onClosed: {
+        sheet.y = closedY
         externalDrag = false
         const initialPageNavigationBarColor = PageController.getInitialPageNavigationBarColor()
         if (initialPageNavigationBarColor !== root.navigationBarColor) {
@@ -101,6 +116,7 @@ Popup {
         property: "y"
         to: root.openedY
         duration: 200
+        easing.type: Easing.OutCubic
     }
 
     Connections {
@@ -155,6 +171,8 @@ Popup {
             Item {
                 id: sheet
 
+                y: root.closedY
+
                 width: parent.width
                 height: root.bottomY
 
@@ -179,9 +197,16 @@ Popup {
                     drag.minimumY: root.openedY
                     drag.maximumY: root.closedY
 
+                    onCanceled: {
+                        if (root.opened) {
+                            settleAnimation.restart()
+                        }
+                    }
                     onReleased: {
-                        if (sheet.y > root.openedY) {
+                        if (sheet.y - root.openedY > Application.styleHints.startDragDistance) {
                             root.close()
+                        } else if (sheet.y > root.openedY && root.opened) {
+                            settleAnimation.restart()
                         }
                     }
                 }
