@@ -1,0 +1,87 @@
+name: Experimental Hysteria 2 Android
+on:
+  push:
+    branches:
+      - experimental/hysteria2-android
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: experimental-hy2-android
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      QT_VERSION: '6.10.3'
+      QT_MODULES: qtremoteobjects qt5compat qtimageformats qtshadertools
+      APP_ANDROID_MIN_SDK: '30'
+      APP_ANDROID_VERSION_CODE_OFFSET: '1'
+      ANDROID_PLATFORM: android-30
+      ANDROID_NDK_VERSION: '27.0.11718014'
+      QT_ANDROID_KEYSTORE_ALIAS: hy2-experiment
+      QT_ANDROID_KEYSTORE_STORE_PASS: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libgl1-mesa-dev libxkbcommon-dev
+          python -m pip install conan==2.28.0
+      - uses: jurplel/install-qt-action@v4.3.1
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: ${{ env.QT_MODULES }}
+          dir: ${{ runner.temp }}
+          py7zrversion: '==0.22.*'
+      - uses: jurplel/install-qt-action@v4.3.1
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: all_os
+          target: android
+          arch: android_arm64_v8a
+          modules: ${{ env.QT_MODULES }}
+          dir: ${{ runner.temp }}
+          py7zrversion: '==0.22.*'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-30 platforms;android-36 ndk;27.0.11718014 build-tools;36.0.0'
+      - name: Generate disposable test signing key
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/hy2-test.keystore" \
+            -storepass "$QT_ANDROID_KEYSTORE_STORE_PASS" -keypass "$QT_ANDROID_KEYSTORE_STORE_PASS" \
+            -alias "$QT_ANDROID_KEYSTORE_ALIAS" -keyalg RSA -keysize 2048 -validity 365 \
+            -dname "CN=Amnezia HY2 experimental build"
+      - name: Build ARM64 APK (self-hosted only)
+        env:
+          QT_INSTALL_DIR: ${{ runner.temp }}
+          QT_ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/hy2-test.keystore
+          JOBS: '3'
+        run: |
+          deploy/build.sh -t android --abi arm64-v8a --sign
+          mkdir -p deploy/artifacts
+          cp deploy/build/client/android-build/AmneziaVPN.apk deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
+          sha256sum deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AmneziaVPN-HY2-experimental-arm64
+          path: deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
+          if-no-files-found: error
+          retention-days: 7
