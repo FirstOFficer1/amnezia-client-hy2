@@ -11,6 +11,7 @@
 #include <QRegularExpressionMatch>
 #include <QRegularExpressionMatchIterator>
 #include <QUrl>
+#include <QUrlQuery>
 #include <algorithm>
 
 #include "core/utils/containerEnum.h"
@@ -43,6 +44,83 @@ namespace
         result.errorCode = ErrorCode::ConfigFormatVersionNotSupportedError;
         result.config = {};
         return true;
+    }
+
+
+    // Hysteria 2 uses the existing native Xray profile path. Keep this parser
+    // deliberately strict: unsupported options must not be silently discarded.
+    QJsonObject hysteria2NativeConfig(const QString &link, QString &host, QString &description)
+    {
+        const QUrl url(link.trimmed(), QUrl::StrictMode);
+        if (!url.isValid() || (url.scheme() != QLatin1String("hysteria2") && url.scheme() != QLatin1String("hy2"))) {
+            return {};
+        }
+        host = url.host();
+        const int port = url.port(443);
+        if (host.isEmpty() || port < 1 || port > 65535
+            || (!url.path().isEmpty() && url.path() != QLatin1String("/"))) {
+            return {};
+        }
+
+        QString auth = url.userName(QUrl::FullyDecoded);
+        if (url.userInfo(QUrl::FullyEncoded).contains(QLatin1Char(':'))) {
+            auth.append(QLatin1Char(':'));
+            auth.append(url.password(QUrl::FullyDecoded));
+        }
+
+        QMap<QString, QString> options;
+        const QUrlQuery query(url);
+        for (const auto &item : query.queryItems(QUrl::FullyDecoded)) {
+            const QString &key = item.first;
+            if (options.contains(key)
+                || (key != QLatin1String("sni") && key != QLatin1String("insecure")
+                    && key != QLatin1String("obfs") && key != QLatin1String("obfs-password"))) {
+                return {};
+            }
+            options.insert(key, item.second);
+        }
+        // Never disable TLS verification in the experimental importer.
+        if (options.contains("insecure") && options.value("insecure") != QLatin1String("0")) {
+            return {};
+        }
+        const QString sni = options.value("sni", host);
+        if (sni.isEmpty()) {
+            return {};
+        }
+
+        QJsonObject stream {
+            { "network", "hysteria" },
+            { "security", "tls" },
+            { "tlsSettings", QJsonObject { { "serverName", sni } } },
+            { "hysteriaSettings", QJsonObject { { "version", 2 }, { "auth", auth } } }
+        };
+        if (options.contains("obfs")) {
+            const QString password = options.value("obfs-password");
+            if (options.value("obfs") != QLatin1String("salamander") || password.isEmpty()) {
+                return {};
+            }
+            stream["finalmask"] = QJsonObject {
+                { "udp", QJsonArray {
+                    QJsonObject { { "type", "salamander" },
+                                  { "settings", QJsonObject { { "password", password } } } }
+                } }
+            };
+        } else if (options.contains("obfs-password")) {
+            return {};
+        }
+
+        const QJsonObject outbound {
+            { "protocol", "hysteria" },
+            { "settings", QJsonObject { { "version", 2 }, { "address", host }, { "port", port } } },
+            { "streamSettings", stream }
+        };
+        QJsonObject inbound = amnezia::serialization::inbounds::GenerateInboundEntry();
+        inbound["listen"] = "127.0.0.1";
+        const QString alias = url.fragment(QUrl::FullyDecoded);
+        description = alias.isEmpty() ? QStringLiteral("Hysteria 2 — %1").arg(host)
+                                      : QStringLiteral("Hysteria 2 — %1").arg(alias);
+        return QJsonObject { { "inbounds", QJsonArray { inbound } },
+                             { "outbounds", QJsonArray { outbound } } };
     }
 
     ConfigTypes checkConfigFormat(const QString &config)
@@ -106,6 +184,25 @@ ImportController::ImportResult ImportController::extractConfigFromData(const QSt
     QString prefix;
     QString errormsg;
     ConfigTypes configType = ConfigTypes::Invalid;
+
+    if (config.trimmed().startsWith("hysteria2://", Qt::CaseInsensitive)
+        || config.trimmed().startsWith("hy2://", Qt::CaseInsensitive)) {
+        QString host;
+        QString description;
+        const QJsonObject native = hysteria2NativeConfig(config, host, description);
+        if (!native.isEmpty()) {
+            result.config = extractXrayConfig(
+                QString::fromUtf8(QJsonDocument(native).toJson(QJsonDocument::Compact)),
+                ConfigTypes::Xray, description);
+        }
+        if (result.config.isEmpty()) {
+            result.errorCode = ErrorCode::ImportInvalidConfigError;
+            return result;
+        }
+        result.config[configKey::hostName] = host;
+        result.configType = ConfigTypes::Xray;
+        return result;
+    }
 
     if (config.startsWith("vless://")) {
         configType = ConfigTypes::Xray;
