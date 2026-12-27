@@ -32,6 +32,34 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
+      - name: Verify the production AGW public key against upstream
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --proto '=https' 'https://github.com/amnezia-vpn/amnezia-client/releases/download/5.1.1.10/AmneziaVPN_5.1.1.10_android11%2B_arm64-v8a.apk' -o upstream.apk
+          echo '35a7f15db595db2c4a5adb67a5dfd9f0c5a3a84feb55c53df8feaf57139066a9  upstream.apk' | sha256sum --check
+          cat > check-agw.py <<'PY'
+          import base64
+          import hashlib
+          import re
+          import subprocess
+          import sys
+          import zipfile
+          
+          expected = "8c470f207d071799be894e5562a171da73400268a195a32106e7fd56fe30bc36"
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              client = apk.read("lib/arm64-v8a/libAmneziaVPN_arm64-v8a.so")
+          for match in re.finditer(rb"LS0tLS1CRUdJTiBQVUJMSUMgS0VZ[A-Za-z0-9+/=]+", client):
+              pem = base64.b64decode(match.group(), validate=True)
+              if hashlib.sha256(pem).hexdigest() != expected:
+                  continue
+              subprocess.run(["openssl", "pkey", "-pubin", "-noout"], input=pem, check=True)
+              print(match.group().decode("ascii"))
+              break
+          else:
+              sys.exit("Pinned AGW public key missing or changed")
+          PY
+          python check-agw.py upstream.apk > agw-public.b64
+          rm upstream.apk
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -68,16 +96,21 @@ jobs:
             -storepass "$QT_ANDROID_KEYSTORE_STORE_PASS" -keypass "$QT_ANDROID_KEYSTORE_STORE_PASS" \
             -alias "$QT_ANDROID_KEYSTORE_ALIAS" -keyalg RSA -keysize 2048 -validity 365 \
             -dname "CN=Amnezia HY2 experimental build"
-      - name: Build ARM64 APK (self-hosted only)
+      - name: Build ARM64 APK with direct AGW support
         env:
           QT_INSTALL_DIR: ${{ runner.temp }}
           QT_ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/hy2-test.keystore
           JOBS: '3'
         run: |
+          PROD_AGW_PUBLIC_KEY_B64=$(cat "$RUNNER_TEMP/agw-public.b64")
+          echo "::add-mask::$PROD_AGW_PUBLIC_KEY_B64"
+          export PROD_AGW_PUBLIC_KEY_B64
           deploy/build.sh -t android --abi arm64-v8a --sign
           mkdir -p deploy/artifacts
           cp deploy/build/client/android-build/AmneziaVPN.apk deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
+          python "$RUNNER_TEMP/check-agw.py" deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk > "$RUNNER_TEMP/built-public.b64"
+          cmp "$RUNNER_TEMP/agw-public.b64" "$RUNNER_TEMP/built-public.b64"
           sha256sum deploy/artifacts/AmneziaVPN-HY2-experimental-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
