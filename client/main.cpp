@@ -17,6 +17,27 @@ void anchorOpenSSL() {
 
 #ifdef Q_OS_WIN
     #include "Windows.h"
+    #include "core/utils/ipcClient.h"
+    #include <QElapsedTimer>
+    #include <QThread>
+
+static int verifyWindowsService(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    QElapsedTimer deadline;
+    deadline.start();
+    while (deadline.elapsed() < 15000) {
+        const bool ready = IpcClient::withInterface([](QSharedPointer<IpcInterfaceReplica> iface) {
+            auto reply = iface->readyBuildId();
+            return reply.waitForFinished(1000) && reply.returnValue() == QStringLiteral(AMNEZIA_SERVICE_BUILD_ID);
+        });
+        if (ready)
+            return 0;
+        QCoreApplication::processEvents();
+        QThread::msleep(200);
+    }
+    return 1;
+}
 #endif
 
 #if defined(Q_OS_IOS)
@@ -38,6 +59,11 @@ bool isAnotherInstanceRunning()
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_WIN
+    if (argc == 2 && QByteArray(argv[1]) == "--verify-installed-service")
+        return verifyWindowsService(argc, argv);
+#endif
+
     Migrations migrationsManager;
     migrationsManager.doMigrations();
 

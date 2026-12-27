@@ -9,10 +9,15 @@
                 Start="auto"
                 Type="ownProcess"
                 ErrorControl="normal"
-                Vital="no">
+                Vital="yes">
             <ServiceDependency Id="BFE" />
             <ServiceDependency Id="nsi" />
         </ServiceInstall>
+        <ServiceControl
+                Id="StopAmneziaTunnel"
+                Name="AmneziaWGTunnel$AmneziaVPN"
+                Stop="both"
+                Wait="yes" />
         <ServiceControl
                 Id="AmneziaServiceControl"
                 Name="AmneziaVPN-service"

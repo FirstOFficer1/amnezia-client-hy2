@@ -50,6 +50,8 @@ class IpcInterface
 
     SLOT( bool subscriptionSoftWindow( bool begin ) );
 
+    SLOT( QString readyBuildId() );
+
     SIGNAL( connectionLose() );
     SIGNAL( wakeup() );
     SIGNAL( networkChanged() );

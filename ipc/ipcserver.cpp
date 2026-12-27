@@ -24,6 +24,20 @@
 #endif
 
 
+QString IpcServer::readyBuildId()
+{
+#ifdef Q_OS_WIN
+    if (m_startupReady)
+        return QStringLiteral(AMNEZIA_SERVICE_BUILD_ID);
+#endif
+    return {};
+}
+
+void IpcServer::setStartupReady(bool ready)
+{
+    m_startupReady = ready;
+}
+
 IpcServer::IpcServer(QObject *parent) : IpcInterfaceSource(parent)
 {
     connect(&m_pingHelper, &PingHelper::connectionLose, this, &IpcServer::connectionLose);

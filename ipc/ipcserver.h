@@ -52,7 +52,11 @@ public:
     virtual bool startNetworkCheck(const QString& serverIpv4Gateway, const QString& deviceIpv4Address) override;
     virtual bool stopNetworkCheck() override;
 
+    QString readyBuildId() override;
+    void setStartupReady(bool ready);
+
 private:
+    bool m_startupReady = false;
     int m_localpid = 0;
 
     struct ProcessDescriptor {

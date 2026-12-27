@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: hy2-windows-x64
   cancel-in-progress: true
@@ -120,6 +121,67 @@ jobs:
         python .github/scripts/check_agw_storages.py "$target"
         if ($LASTEXITCODE) { exit 1 }
         Get-FileHash $msi.FullName
+    - name: Test Windows service upgrade without reboot
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $root = Join-Path $env:RUNNER_TEMP 'service-upgrade'
+        New-Item -ItemType Directory -Path $root | Out-Null
+        $msi = (Get-Item deploy/build/AmneziaVPN_*_windows_x64.msi).FullName
+        function Invoke-TestInstaller($operation, $package, $stage) {
+          $log = Join-Path $root "$stage.log"
+          $p = Start-Process msiexec.exe -ArgumentList "$operation `"$package`" /qn /norestart /L*v `"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Select-String -Path $log -Pattern 'Return value 3|Error [0-9]+|CheckInstalledAmneziaService|reboot required' |
+              Select-Object -Last 15 | ForEach-Object { $_.Line }
+            throw "$stage failed with exit code $($p.ExitCode)"
+          }
+          Write-Host "$stage completed without reboot"
+        }
+        function Get-RunningHelper {
+          $svc = Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'"
+          if ($svc.State -ne 'Running' -or !$svc.ProcessId) { throw 'Service is unavailable' }
+          return Get-Process -Id $svc.ProcessId
+        }
+        if (Get-Service -Name AmneziaVPN-service -ErrorAction SilentlyContinue) { throw 'Expected a clean runner' }
+        $previous = $null
+        $baselineUri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17994118226"
+        if ($env:GITHUB_REPOSITORY -eq 'FirstOFficer1/amnezia-client-hy2') {
+          $metadata = Invoke-WebRequest -Headers @{Authorization="Bearer $env:GH_TOKEN"} -Uri $baselineUri -SkipHttpErrorCheck
+          if ($metadata.StatusCode -notin 200,404,410) { throw 'Baseline lookup failed' }
+        }
+        if ($metadata.StatusCode -eq 200 -and !($metadata.Content | ConvertFrom-Json).expired) {
+          $zip = Join-Path $root 'previous.zip'
+          Invoke-WebRequest -Headers @{Authorization="Bearer $env:GH_TOKEN"} -Uri "$baselineUri/zip" -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '10ed7086e1e16257b78d18f9df4dac26756ecb70fea05e03edd779d4db1a9a9f') { throw 'Unexpected baseline' }
+          Expand-Archive $zip -DestinationPath $root
+          $previous = (Get-Item "$root/*.msi").FullName
+        }
+        Remove-Item Env:GH_TOKEN
+        $installed = $null
+        try {
+          if ($previous) {
+            Invoke-TestInstaller /i $previous 'baseline'
+            $installed = $previous
+            $old = Get-RunningHelper
+            $null = $old.Handle
+            Write-Host "Previous helper PID $($old.Id)"
+          }
+          Invoke-TestInstaller /i $msi 'install'
+          $installed = $msi
+          $current = Get-RunningHelper
+          if ($previous -and !$old.HasExited) { throw 'Previous service is still running' }
+          $expected = Get-ChildItem "$env:RUNNER_TEMP/msi-check" -Recurse -Filter 'AmneziaVPN-service.exe'
+          if ((Get-FileHash $current.Path).Hash -ne (Get-FileHash $expected.FullName).Hash) { throw 'Unexpected installed service' }
+          $client = Join-Path (Split-Path $current.Path) 'AmneziaVPN.exe'
+          $probe = Start-Process $client -ArgumentList '--verify-installed-service' -PassThru
+          if (!$probe.WaitForExit(25000) -or $probe.ExitCode -ne 0) { throw 'Client IPC check failed' }
+          Write-Host "Verified installed helper PID $($current.Id) and client IPC"
+        } finally {
+          if ($installed) { Invoke-TestInstaller /x $installed 'uninstall' }
+        }
     - uses: actions/upload-artifact@v4
       with:
         name: AmneziaVPN-HY2-AGW-windows-x64

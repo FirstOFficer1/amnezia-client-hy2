@@ -52,7 +52,10 @@ LocalServer::LocalServer(QObject *parent) : QObject(parent),
     m_networkWatcher.initialize();
     connect(&m_networkWatcher, &NetworkWatcher::networkChanged, &m_ipcServer, &IpcServer::networkChanged);
     connect(&m_networkWatcher, &NetworkWatcher::wakeup, &m_ipcServer, &IpcServer::wakeup);
-    KillSwitch::instance()->init();
+    const bool policyReady = KillSwitch::instance()->init();
+    m_ipcServer.setStartupReady(policyReady);
+    if (!policyReady)
+        logger.error() << "Failed to restore Kill Switch on service startup";
 
 #ifdef Q_OS_LINUX
     // Signal handling for a proper shutdown.

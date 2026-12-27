@@ -6,8 +6,20 @@
                 Id="CloseAmneziaClient"
                 Target="AmneziaVPN.exe"
                 Description="Closing AmneziaVPN client"
+                CloseMessage="yes"
+                Timeout="5"
                 TerminateProcess="1"
                 RebootPrompt="no" />
+        <CustomAction Id="CheckInstalledAmneziaService"
+                      FileRef="CM_FP_AmneziaVPN.AmneziaVPN.exe"
+                      ExeCommand="--verify-installed-service"
+                      Execute="deferred"
+                      Impersonate="yes"
+                      Return="check" />
+        <InstallExecuteSequence>
+            <Custom Action="CheckInstalledAmneziaService" After="StartServices"
+                    Condition="$CM_CP_AmneziaVPN.AmneziaVPN_service.exe=3" />
+        </InstallExecuteSequence>
     </CPackWiXFragment>
 </CPackWiXPatch>
 

@@ -76,6 +76,11 @@ if(APPLE AND NOT IOS)
 endif()
 
 
+if(WIN32)
+    string(RANDOM LENGTH 32 ALPHABET "0123456789abcdef" AMNEZIA_SERVICE_BUILD_ID)
+    add_compile_definitions(AMNEZIA_SERVICE_BUILD_ID="${AMNEZIA_SERVICE_BUILD_ID}")
+endif()
+
 add_subdirectory(client)
 
 if(NOT IOS AND NOT ANDROID AND NOT MACOS_NE)
