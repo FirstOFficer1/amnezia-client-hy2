@@ -1,3 +1,5 @@
+#include <QHostAddress>
+#include "core/utils/selfhosted/sshSession.h"
 #include "installUiController.h"
 
 #include <QDesktopServices>
@@ -764,4 +766,186 @@ void InstallUiController::updateProtocolConfigModel(const QString &serverId, int
 #endif
     default: break;
     }
+}
+
+void InstallUiController::installHysteria2(const QString &serverId, int port)
+{
+    if (m_hy2Busy)
+        return;
+    if (!m_serversController->selfHostedAdminConfig(serverId).has_value() || port < 1 || port > 65535) {
+        emit hy2Result(serverId, tr("Нужны права администратора и порт 1–65535."));
+        return;
+    }
+    const auto credentials = m_serversController->getServerCredentials(serverId);
+    const QHostAddress address(credentials.hostName);
+    const QString ip = address.toString();
+    if (!credentials.isValid() || address.protocol() != QAbstractSocket::IPv4Protocol || ip != credentials.hostName) {
+        emit hy2Result(serverId, tr("Укажите публичный IPv4 сервера и данные SSH."));
+        return;
+    }
+    m_hy2Busy = true;
+    emit hy2BusyChanged();
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, serverId, ip, port]() {
+        const QString output = watcher->result().trimmed();
+        watcher->deleteLater();
+        m_hy2Busy = false;
+        emit hy2BusyChanged();
+        const QString last = output.section('\n', -1).trimmed();
+        const auto match = QRegularExpression(QStringLiteral("^HY2_OK_([0-9a-f]{64})$")).match(last);
+        QString message;
+        if (match.hasMatch()) {
+            const QString link = QStringLiteral("hy2://%1@%2:%3").arg(match.captured(1), ip).arg(port);
+            message = m_installController->saveHy2Profile(link)
+                    ? tr("Контейнер запущен. Выберите профиль Hysteria 2 в списке серверов и проверьте подключение.")
+                    : tr("Контейнер запущен, но профиль не сохранён. Повторите установку с тем же портом.");
+        } else if (last == "HY2_STAGE_HTTP") {
+            message = tr("Для выпуска сертификата освободите TCP 80.");
+        } else if (last == "HY2_STAGE_UDP") {
+            message = tr("Не удалось зарезервировать UDP-порт. Проверьте, свободен ли он.");
+        } else if (last == "HY2_STAGE_CONFLICT") {
+            message = tr("Конфликт установки. Проверьте /opt/amnezia-hy2 и прежний порт.");
+        } else if (last == "HY2_STAGE_CERT") {
+            message = tr("Ошибка сертификата. Проверьте доступ извне к TCP 80 и публичный IPv4.");
+        } else if (last == "HY2_STAGE_IMAGES") {
+            message = tr("Не удалось загрузить образы Docker.");
+        } else if (last == "HY2_STAGE_TIMER") {
+            message = tr("Не удалось включить таймер продления systemd.");
+        } else if (last == "HY2_STAGE_START") {
+            message = tr("Не удалось запустить контейнер amnezia-hy2. Проверьте Docker.");
+        } else {
+            message = tr("Проверьте SSH, права root или sudo без пароля, Docker, ss, OpenSSL и systemd.");
+        }
+        emit hy2Result(serverId, message);
+    });
+    watcher->setFuture(QtConcurrent::run([credentials, ip, port]() -> QString {
+        // SshSession logs commands. Only send the static script and validated endpoint.
+        const QByteArray script = R"HY2(
+set -Eeuo pipefail
+umask 077
+ip=$1
+port=$2
+dir=/opt/amnezia-hy2
+name=amnezia-hy2
+unit=/etc/systemd/system/$name-renew
+echo HY2_STAGE_PREFLIGHT
+[[ $EUID == 0 && $ip =~ ^[0-9.]+$ && $port =~ ^[1-9][0-9]{0,4}$ ]]
+(( port <= 65535 ))
+for cmd in docker openssl ss flock systemctl cmp; do command -v "$cmd" >/dev/null; done
+docker info >/dev/null
+systemctl list-units >/dev/null
+exec 9>/run/amnezia-hy2.lock
+flock -n 9
+echo HY2_STAGE_CONFLICT
+if [[ ! -e $dir ]]; then
+    for f in "$unit.service" "$unit.timer"; do [[ ! -e $f && ! -L $f ]]; done
+    ! docker inspect "$name" >/dev/null 2>&1 || exit 1
+    mkdir -m700 "$dir"
+    touch "$dir/.managed-v1"
+fi
+[[ ! -L $dir && -f $dir/.managed-v1 && $(stat -c %u:%a "$dir") == 0:700 ]]
+cd "$dir"
+if [[ -f endpoint ]]; then
+    [[ $(cat endpoint) == "$ip $port" ]]
+fi
+running=no
+if docker inspect "$name" >/dev/null 2>&1; then
+    [[ -s endpoint && -s token && $(docker inspect -f '{{index .Config.Labels "org.amnezia.hy2"}}' "$name") == "$ip:$port" ]]
+    running=yes
+else
+    echo HY2_STAGE_UDP
+    sockets=$(ss -H -uan "sport = :$port")
+    [[ -z $sockets ]]
+fi
+echo HY2_STAGE_HTTP
+sockets=$(ss -H -ltn 'sport = :80')
+[[ -z $sockets ]]
+echo HY2_STAGE_IMAGES
+for image in certbot/certbot:latest tobyxdd/hysteria:latest; do
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >/dev/null
+done
+mkdir -p le runtime
+cat > renew.sh.tmp <<'RENEW'
+set -Eeuo pipefail
+umask 077
+cd /opt/amnezia-hy2
+exec 8>renew.lock
+flock -n 8
+ip=$1
+docker run --rm -p 80:80/tcp -v "$PWD/le:/etc/letsencrypt:Z" certbot/certbot:latest \
+  certonly --standalone --non-interactive --agree-tos --register-unsafely-without-email \
+  --preferred-profile shortlived --ip-address "$ip" --cert-name hy2 --keep-until-expiring
+src=le/live/hy2
+openssl x509 -in "$src/fullchain.pem" -noout -checkend 3600
+openssl x509 -in "$src/fullchain.pem" -noout -checkip "$ip" | grep -q 'does match'
+if ! cmp -s "$src/fullchain.pem" runtime/fullchain.pem || ! cmp -s "$src/privkey.pem" runtime/privkey.pem; then
+    for f in privkey.pem fullchain.pem; do
+        install -m600 "$src/$f" "runtime/$f.new"
+        mv -f "runtime/$f.new" "runtime/$f"
+    done
+fi
+RENEW
+mv renew.sh.tmp renew.sh
+echo HY2_STAGE_CERT
+bash renew.sh "$ip" >/dev/null
+if [[ ! -s token ]]; then openssl rand -hex 32 > token.tmp; mv token.tmp token; fi
+password=$(cat token)
+[[ $password =~ ^[a-f0-9]{64}$ ]]
+echo "$ip $port" > endpoint
+cat > runtime/config.yaml.tmp <<CONFIG
+listen: :8443
+tls:
+  cert: /etc/hy2/fullchain.pem
+  key: /etc/hy2/privkey.pem
+  sniGuard: disable
+auth:
+  type: password
+  password: "$password"
+CONFIG
+mv runtime/config.yaml.tmp runtime/config.yaml
+echo HY2_STAGE_TIMER
+cat > "$unit.service" <<SERVICE
+[Unit]
+Description=Renew Hysteria 2 IP certificate
+After=docker.service network-online.target
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $dir/renew.sh $ip
+SERVICE
+cat > "$unit.timer" <<TIMER
+[Unit]
+Description=Check Hysteria 2 IP certificate twice daily
+[Timer]
+OnCalendar=*-*-* 00,12:00:00
+RandomizedDelaySec=1800
+Persistent=true
+[Install]
+WantedBy=timers.target
+TIMER
+systemctl daemon-reload
+systemctl enable --now "$name-renew.timer"
+systemctl is-active --quiet "$name-renew.timer"
+echo HY2_STAGE_START
+if [[ $running == no ]]; then
+    docker run -d --name "$name" --label "org.amnezia.hy2=$ip:$port" --restart unless-stopped \
+      -p "$port:8443/udp" -v "$dir/runtime:/etc/hy2:ro,Z" tobyxdd/hysteria:latest \
+      server -c /etc/hy2/config.yaml >/dev/null
+else
+    docker start "$name" >/dev/null
+fi
+sleep 3
+[[ $(docker inspect -f '{{.State.Status}}' "$name") == running ]]
+echo "HY2_OK_$password"
+)HY2";
+        const QString sudoPrefix = credentials.userName == "root" ? QString() : QStringLiteral("sudo -n ");
+        const QString cmd = QStringLiteral("echo %1 | base64 -d | %2bash -s -- %3 %4")
+                .arg(QString::fromLatin1(script.toBase64()), sudoPrefix, ip).arg(port);
+        SshSession ssh;
+        QString output;
+        const auto error = ssh.runScript(credentials, cmd, [&output](const QString &chunk, libssh::Client &) {
+            output = (output + chunk).right(2048);
+            return ErrorCode::NoError;
+        });
+        return error == ErrorCode::NoError ? output : QString();
+    }));
 }

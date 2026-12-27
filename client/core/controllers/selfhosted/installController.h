@@ -28,6 +28,7 @@ class InstallController : public QObject
     Q_OBJECT
 
 public:
+    bool saveHy2Profile(const QString &link);
     explicit InstallController(SecureServersRepository* serversRepository,
                               SecureAppSettingsRepository* appSettingsRepository,
                               QObject *parent = nullptr);

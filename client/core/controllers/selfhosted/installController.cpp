@@ -1,3 +1,4 @@
+#include "importController.h"
 #include "installController.h"
 
 #include "core/models/protocolConfig.h"
@@ -2120,4 +2121,20 @@ QString InstallController::fetchDockerContainerSecret(const QString &serverId, D
     const QString secret = stdOut.trimmed();
     static const QRegularExpression hex32(QStringLiteral("^[0-9a-fA-F]{32}$"));
     return hex32.match(secret).hasMatch() ? secret : QString();
+}
+
+bool InstallController::saveHy2Profile(const QString &link)
+{
+    ImportController importer(m_serversRepository, m_appSettingsRepository);
+    const auto parsed = importer.extractConfigFromData(link);
+    if (parsed.config.isEmpty() || !parsed.config.contains(configKey::containers))
+        return false;
+    const auto ids = m_serversRepository->orderedServerIds();
+    for (const auto &id : ids) {
+        const auto saved = m_serversRepository->serverJsonById(id);
+        if (saved && saved->value(configKey::containers) == parsed.config.value(configKey::containers))
+            return true;
+    }
+    importer.importConfig(parsed.config);
+    return m_serversRepository->orderedServerIds().size() > ids.size();
 }

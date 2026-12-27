@@ -36,6 +36,7 @@
 class InstallUiController : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(bool hy2Busy READ hy2Busy NOTIFY hy2BusyChanged)
 public:
     explicit InstallUiController(InstallController* installController,
                                ServersController* serversController,
@@ -59,7 +60,10 @@ public:
                                QObject *parent = nullptr);
     ~InstallUiController();
 
+    bool hy2Busy() const { return m_hy2Busy; }
+
 public slots:
+    void installHysteria2(const QString &serverId, int port);
     void install(DockerContainer container, int port, TransportProto transportProto, const QString &serverId);
     void setProcessedServerCredentials(const QString &hostName, const QString &userName, const QString &secretData);
     void clearProcessedServerCredentials();
@@ -106,6 +110,8 @@ public slots:
     bool defaultTransportProtoChangeable(int protocolIndex);
 
 signals:
+    void hy2BusyChanged();
+    void hy2Result(const QString &serverId, const QString &message);
     void installContainerFinished(const QString &finishMessage, bool isServiceInstall);
     void installServerFinished(const QString &finishMessage);
 
@@ -143,6 +149,7 @@ signals:
     void configValidated(bool isValid);
 
 private:
+    bool m_hy2Busy = false;
 
     InstallController* m_installController;
     ServersController* m_serversController;
