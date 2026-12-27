@@ -90,7 +90,24 @@ class Xray : Protocol() {
         config.getString("hostName").let { hostName ->
             val ipAddress = parseInetAddress(hostName).ip
             if (hostName != ipAddress) {
-                xrayJsonConfigString = xrayJsonConfigString.replace(hostName, ipAddress)
+                val outbounds = xrayJsonConfig.optJSONArray("outbounds")
+                val first = outbounds?.optJSONObject(0)
+                if (outbounds?.length() == 1 && first != null && first.optString("protocol") == "hysteria") {
+                    // Resolve only the destination, not authentication values or TLS SNI.
+                    val settings = first.getJSONObject("settings")
+                    if (settings.optString("address") == hostName) {
+                        settings.put("address", ipAddress)
+                        val stream = first.getJSONObject("streamSettings")
+                        val tls = stream.optJSONObject("tlsSettings") ?: JSONObject()
+                        if (tls.optString("serverName").isBlank()) {
+                            tls.put("serverName", hostName)
+                        }
+                        stream.put("tlsSettings", tls)
+                    }
+                    xrayJsonConfigString = xrayJsonConfig.toString()
+                } else {
+                    xrayJsonConfigString = xrayJsonConfigString.replace(hostName, ipAddress)
+                }
             }
         }
 
