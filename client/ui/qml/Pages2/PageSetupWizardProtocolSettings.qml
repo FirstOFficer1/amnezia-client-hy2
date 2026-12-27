@@ -194,7 +194,7 @@ PageType {
                                 variant: ButtonType.Text
                                 size: ButtonType.Medium
                                 enabled: !InstallController.hy2Busy
-                                text: qsTr("Подключить установленную Hysteria 2")
+                                text: qsTr("Подключить установленную")
                                 onClicked: delegateRoot.provisionHy2(true)
                             }
                             BodyTextType {
@@ -432,7 +432,7 @@ PageType {
 
             enabled: root.settingsItem !== null && root.settingsItem.ready
 
-            text: qsTr("Install")
+            text: root.settingsItem && root.settingsItem.hy2 ? qsTr("Установить Hysteria 2") : qsTr("Install")
 
             onClicked: {
                 if (root.settingsItem) {

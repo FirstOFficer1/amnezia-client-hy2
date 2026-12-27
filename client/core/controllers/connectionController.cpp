@@ -302,6 +302,11 @@ QJsonObject ConnectionController::createConnectionConfiguration(const QPair<QStr
 
     vpnConfiguration.insert(ProtocolUtils::key_proto_config_data(proto), vpnConfigData);
     vpnConfiguration[configKey::vpnProto] = ProtocolUtils::protoToString(proto);
+#ifdef Q_OS_ANDROID
+    // Keep xray_config_data and the engine identifier unchanged for libXray.
+    if (container == DockerContainer::Hy2)
+        vpnConfiguration[QStringLiteral("amneziaContainer")] = ContainerUtils::containerToString(container);
+#endif
 
     vpnConfiguration[configKey::dns1] = dns.first;
     vpnConfiguration[configKey::dns2] = dns.second;

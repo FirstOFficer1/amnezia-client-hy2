@@ -10,14 +10,14 @@
 namespace
 {
 
-bool hasThirdPartyConfig(const QJsonObject &json)
+bool hasThirdPartyConfig(const QJsonObject &json, bool hasSshCredentials)
 {
     const QJsonArray containersArray = json.value(amnezia::configKey::containers).toArray();
     for (const QJsonValue &val : containersArray) {
         const QJsonObject containerObj = val.toObject();
         // A managed HY2 tunnel embeds a native core config alongside SSH-managed protocols.
         if (containerObj.value(amnezia::configKey::container).toString() == QLatin1String("amnezia-hy2")
-            && amnezia::SelfHostedAdminServerConfig::fromJson(json).hasCredentials())
+            && hasSshCredentials)
             continue;
         for (auto it = containerObj.begin(); it != containerObj.end(); ++it) {
             if (it.key() == amnezia::configKey::container) {
@@ -107,13 +107,17 @@ ConfigType configTypeFromJson(const QJsonObject &serverConfigObject)
         break;
     }
 
-    if (hasThirdPartyConfig(serverConfigObject)) {
+    // Classifying a server should not hydrate every protocol's client config.
+    amnezia::SelfHostedAdminServerConfig adminProbe;
+    adminProbe.userName = serverConfigObject.value(amnezia::configKey::userName).toString();
+    adminProbe.password = serverConfigObject.value(amnezia::configKey::password).toString();
+    adminProbe.port = serverConfigObject.value(amnezia::configKey::port).toInt();
+    const bool managed = adminProbe.hasCredentials();
+    if (hasThirdPartyConfig(serverConfigObject, managed)) {
         return ConfigType::Native;
     }
 
-    const amnezia::SelfHostedAdminServerConfig adminProbe =
-            amnezia::SelfHostedAdminServerConfig::fromJson(serverConfigObject);
-    return adminProbe.hasCredentials() ? ConfigType::SelfHostedAdmin : ConfigType::SelfHostedUser;
+    return managed ? ConfigType::SelfHostedAdmin : ConfigType::SelfHostedUser;
 }
 
 bool isLegacyApiSubscription(ConfigType configType)

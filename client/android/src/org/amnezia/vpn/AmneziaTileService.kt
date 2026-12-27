@@ -245,7 +245,7 @@ class AmneziaTileService : TileService() {
         vpnProto = vpnState.vpnProto
         val tile = qsTile ?: return
         tile.apply {
-            label = (vpnState.serverName ?: DEFAULT_TILE_LABEL) + (vpnProto?.let { " ${it.label}" } ?: "")
+            label = vpnDisplayTitle(vpnState.serverName ?: DEFAULT_TILE_LABEL, vpnProto?.label)
             when (val protocolState = vpnState.protocolState) {
                 CONNECTED -> {
                     state = Tile.STATE_ACTIVE

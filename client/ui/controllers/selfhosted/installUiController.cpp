@@ -553,7 +553,8 @@ void InstallUiController::removeContainer(const QString &serverId, int container
     DockerContainer container = static_cast<DockerContainer>(containerIndex);
     QString containerName = ContainerUtils::containerHumanNames().value(container);
 
-    const bool asyncRemove = container == DockerContainer::Xray || container == DockerContainer::SSXray;
+    const bool asyncRemove = container == DockerContainer::Xray || container == DockerContainer::SSXray
+            || container == DockerContainer::Hy2;
 
     if (asyncRemove) {
         emit serverIsBusy(true);
@@ -597,6 +598,8 @@ void InstallUiController::clearCachedProfile(const QString &serverId, int contai
         return;
     }
 
+    if (container == DockerContainer::Hy2)
+        return; // The native profile contains the only local copy of the credentials.
     m_installController->clearCachedProfile(serverId, container);
 
     emit cachedProfileCleared(tr("%1 cached profile cleared").arg(ContainerUtils::containerHumanNames().value(container)));
@@ -770,8 +773,10 @@ void InstallUiController::updateProtocolConfigModel(const QString &serverId, int
 
 void InstallUiController::installHysteria2(const QString &serverId, int port, bool mergePrevious)
 {
-    if (m_hy2Busy)
+    if (m_hy2Busy) {
+        emit hy2Result(serverId, tr("Установка Hysteria 2 уже выполняется."));
         return;
+    }
     if (!m_serversController->selfHostedAdminConfig(serverId).has_value() || port < 0 || port > 65535) {
         emit hy2Result(serverId, tr("Нужны права администратора и порт 1–65535."));
         return;
@@ -836,6 +841,8 @@ unit=/etc/systemd/system/$name-renew
 # Port zero is read-only recovery of a previously provisioned endpoint.
 if [[ $port == 0 ]]; then
     echo HY2_STAGE_ATTACH
+    exec 9>/run/amnezia-hy2.lock
+    flock -sn 9
     [[ $EUID == 0 && ! -L $dir && -f $dir/.managed-v1 && $(stat -c %u:%a "$dir") == 0:700 ]]
     cd "$dir"
     read -r stored port < endpoint

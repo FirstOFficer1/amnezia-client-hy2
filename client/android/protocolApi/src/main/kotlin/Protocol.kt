@@ -28,7 +28,12 @@ abstract class Protocol {
     protected lateinit var onError: (String) -> Unit
     protected var isInitialized: Boolean = false
 
-    fun initialize(context: Context, state: MutableStateFlow<ProtocolState>, onError: (String) -> Unit) {
+    private var sessionName = VPN_SESSION_NAME
+
+    fun initialize(context: Context, state: MutableStateFlow<ProtocolState>, onError: (String) -> Unit,
+                   sessionProtocol: String? = null) {
+        // Xray.instance is shared by several protocols. Reset the name on each start.
+        sessionName = sessionProtocol?.let { "$VPN_SESSION_NAME · $it" } ?: VPN_SESSION_NAME
         this.context = context
         this.state = state
         this.onError = onError
@@ -84,7 +89,7 @@ abstract class Protocol {
     }
 
     protected open fun buildVpnInterface(config: ProtocolConfig, vpnBuilder: Builder) {
-        vpnBuilder.setSession(VPN_SESSION_NAME)
+        vpnBuilder.setSession(sessionName)
 
         for (addr in config.addresses) {
             Log.d(TAG, "addAddress: $addr")

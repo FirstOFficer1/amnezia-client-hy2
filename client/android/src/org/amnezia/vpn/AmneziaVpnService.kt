@@ -482,36 +482,28 @@ open class AmneziaVpnService : VpnService() {
 
     @MainThread
     private fun connect(vpnConfig: String? = null) {
-        if (vpnConfig == null) {
-            connectToVpn(Prefs.load(PREFS_CONFIG_KEY))
-        } else {
-            Prefs.save(PREFS_CONFIG_KEY, vpnConfig)
-            connectToVpn(vpnConfig)
-        }
-    }
-
-    @MainThread
-    private fun connectToVpn(vpnConfig: String) {
         if (isConnected || protocolState.value == CONNECTING) return
-
+        val candidate = vpnConfig ?: Prefs.load<String>(PREFS_CONFIG_KEY)
         Log.d(TAG, "Start VPN connection")
-
-        val config = parseConfigToJson(vpnConfig)
-        saveServerData(config)
+        val config = parseConfigToJson(candidate)
         if (config == null) {
             onError("Invalid VPN config")
             protocolState.value = DISCONNECTED
             return
         }
 
-        try {
-            vpnProto = VpnProto.get(config.getString("protocol"))
+        val selected = try {
+            VpnProto.fromConfig(config)
         } catch (e: Exception) {
-            onError("Invalid VPN config: ${e.message}")
+            onError("Invalid VPN protocol")
             protocolState.value = DISCONNECTED
             return
         }
 
+        vpnProto = selected
+        // Invalid or ignored requests must not replace the last usable quick-tile profile.
+        if (vpnConfig != null) Prefs.save(PREFS_CONFIG_KEY, vpnConfig)
+        saveServerData(config)
         protocolState.value = CONNECTING
 
         if (!checkPermission()) {
@@ -523,8 +515,9 @@ open class AmneziaVpnService : VpnService() {
             disconnectionJob?.join()
             disconnectionJob = null
 
-            vpnProto?.protocol?.let { protocol ->
-                protocol.initialize(applicationContext, protocolState, ::onError)
+            selected.protocol.let { protocol ->
+                val sessionLabel = if (selected == VpnProto.HY2) selected.label else null
+                protocol.initialize(applicationContext, protocolState, ::onError, sessionLabel)
                 protocol.startVpn(config, Builder(), ::protect)
             }
         }
@@ -590,14 +583,14 @@ open class AmneziaVpnService : VpnService() {
             try {
                 JSONObject(vpnConfig)
             } catch (e: JSONException) {
-                onError("Invalid VPN config json format: ${e.message}")
+                onError("Invalid VPN config JSON")
                 null
             }
         }
 
-    private fun saveServerData(config: JSONObject?) {
-        serverName = config?.opt("description") as String?
-        serverIndex = config?.opt("serverIndex") as Int? ?: -1
+    private fun saveServerData(config: JSONObject) {
+        serverName = (config.opt("description") as? String)?.takeIf { it.isNotBlank() }
+        serverIndex = config.optInt("serverIndex", -1)
         Log.d(TAG, "Save server data: ($serverIndex, $serverName)")
         Prefs.save(PREFS_SERVER_NAME, serverName)
         Prefs.save(PREFS_SERVER_INDEX, serverIndex)

@@ -43,6 +43,7 @@ PageType {
                 anchors.rightMargin: 16
 
                 text: qsTr("Show connection options")
+                subtitle: hy2Port > 0 ? qsTr("Hysteria 2 · UDP %1 · TLS").arg(hy2Port) : ""
 
                 onClicked: {
                     configContentDrawer.open()
@@ -126,7 +127,9 @@ PageType {
                                 font.letterSpacing: -0.4
                                 font.family: "PT Root UI VF"
 
-                                text: rawConfig
+                                readOnly: true
+                                textFormat: TextEdit.PlainText
+                                text: configContentDrawer.visible ? rawConfig : ""
 
                                 wrapMode: Text.Wrap
 

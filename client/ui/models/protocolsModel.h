@@ -29,6 +29,7 @@ public:
         IsMtProxyRole,
         IsTelemtRole,
         IsTProxyRole,
+        Hy2PortRole,
     };
 
     explicit ProtocolsModel(QObject *parent = nullptr);

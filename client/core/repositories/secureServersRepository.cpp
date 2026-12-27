@@ -24,6 +24,13 @@ QJsonObject withoutStorageServerId(const QJsonObject &json)
 {
     QJsonObject o = json;
     o.remove(QString(configKey::storageServerId));
+    return o;
+}
+
+// Normalize only when loading or writing, not on every getter.
+QJsonObject normalizedServer(const QJsonObject &json)
+{
+    QJsonObject o = withoutStorageServerId(json);
     // Older builds stored single HY2 imports as Xray. Inspect the outbound,
     // never the display name or IP. Leave ordinary REALITY profiles untouched.
     const auto list = o.value(configKey::containers).toArray();
@@ -174,7 +181,7 @@ void SecureServersRepository::loadFromStorage()
         const QJsonObject json = serversArray.at(i).toObject();
         const QString candidateId = readStorageServerId(json);
         const QString serverId = normalizedOrGeneratedServerId(candidateId);
-        const QJsonObject strippedJson = withoutStorageServerId(json);
+        const QJsonObject strippedJson = normalizedServer(json);
         if (!serverConfigUtils::isConfigFormatVersionSupported(strippedJson)) {
             qWarning() << "Skipping stored server config with unsupported format version"
                        << serverConfigUtils::configFormatVersion(strippedJson);
@@ -265,7 +272,7 @@ QString SecureServersRepository::addServer(const QString &serverId, const QJsonO
     if (m_serverJsonById.contains(id) || kind == serverConfigUtils::ConfigType::Invalid) {
         return id;
     }
-    const QJsonObject strippedJson = withoutStorageServerId(serverJson);
+    const QJsonObject strippedJson = normalizedServer(serverJson);
     if (!serverConfigUtils::isConfigFormatVersionSupported(strippedJson)
         || serverConfigUtils::configTypeFromJson(strippedJson) != kind) {
         return id;
@@ -297,7 +304,7 @@ void SecureServersRepository::editServer(const QString &serverId, const QJsonObj
 
     m_serverJsonById.remove(serverId);
 
-    const QJsonObject strippedNew = withoutStorageServerId(serverJson);
+    const QJsonObject strippedNew = normalizedServer(serverJson);
     if (serverConfigUtils::configTypeFromJson(strippedNew) != kind) {
         const QJsonObject strippedOld = withoutStorageServerId(oldJson);
         if (oldKind != serverConfigUtils::ConfigType::Invalid && serverConfigUtils::configTypeFromJson(strippedOld) == oldKind) {

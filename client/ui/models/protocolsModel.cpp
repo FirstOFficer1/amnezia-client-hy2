@@ -1,4 +1,6 @@
 #include "protocolsModel.h"
+#include <QJsonDocument>
+#include <QJsonArray>
 
 #include "core/utils/protocolEnum.h"
 #include "core/protocols/protocolUtils.h"
@@ -45,6 +47,7 @@ QHash<int, QByteArray> ProtocolsModel::roleNames() const
     roles[IsMtProxyRole] = "isMtProxy";
     roles[IsTelemtRole] = "isTelemt";
     roles[IsTProxyRole] = "isTProxy";
+    roles[Hy2PortRole] = "hy2Port";
 
     return roles;
 }
@@ -72,7 +75,19 @@ QVariant ProtocolsModel::data(const QModelIndex &index, int role) const
     case IsWireGuardRole: return proto == Proto::WireGuard;
     case IsAwgRole: return proto == Proto::Awg;
     case IsOpenVpnRole: return proto == Proto::OpenVpn;
-    case IsXrayRole: return proto == Proto::Xray;
+    case IsXrayRole: return proto == Proto::Xray && m_containerConfig.container != DockerContainer::Hy2;
+    case Hy2PortRole: {
+        if (m_containerConfig.container != DockerContainer::Hy2)
+            return 0;
+        const auto native = QJsonDocument::fromJson(m_containerConfig.protocolConfig.nativeConfig().toUtf8()).object();
+        const auto outbounds = native.value("outbounds").toArray();
+        for (const auto &entry : outbounds) {
+            const auto outbound = entry.toObject();
+            if (outbound.value("protocol").toString() == "hysteria")
+                return outbound.value("settings").toObject().value("port").toInt();
+        }
+        return 0;
+    }
     case IsSftpRole: return proto == Proto::Sftp;
     case IsIpsecRole: return proto == Proto::Ikev2;
     case IsSocks5ProxyRole: return proto == Proto::Socks5Proxy;

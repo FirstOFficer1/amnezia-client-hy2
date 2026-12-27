@@ -652,9 +652,9 @@ class AmneziaActivity : QtActivity() {
 
     private fun getVpnProto(vpnConfig: String): VpnProto? = try {
         require(vpnConfig.isNotBlank()) { "Blank VPN config" }
-        VpnProto.get(JSONObject(vpnConfig).getString("protocol"))
+        VpnProto.fromConfig(JSONObject(vpnConfig))
     } catch (e: JSONException) {
-        Log.e(TAG, "Invalid VPN config json format: ${e.message}")
+        Log.e(TAG, "Invalid VPN config JSON")
         null
     } catch (e: IllegalArgumentException) {
         Log.e(TAG, "Protocol not found: ${e.message}")

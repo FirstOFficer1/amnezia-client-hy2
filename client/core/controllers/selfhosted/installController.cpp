@@ -437,6 +437,8 @@ void InstallController::clearCachedProfile(const QString &serverId, DockerContai
 
     const ContainerConfig containerConfigModel = adminConfig->containerConfig(container);
 
+    if (container == DockerContainer::Hy2)
+        return;
     adminConfig->clearCachedClientProfile(container);
     m_serversRepository->editServer(serverId, adminConfig->toJson(), serverConfigUtils::ConfigType::SelfHostedAdmin);
 
@@ -1431,10 +1433,15 @@ echo HY2_REMOVED
 
         DockerContainer defaultContainer = adminConfig->defaultContainer;
         if (defaultContainer == container) {
-            if (containers.isEmpty()) {
-                defaultContainer = DockerContainer::None;
-            } else {
-                defaultContainer = containers.begin().key();
+            defaultContainer = DockerContainer::None;
+            for (auto it = containers.cbegin(); it != containers.cend(); ++it) {
+                const auto candidate = it.key();
+                if (ContainerUtils::containerService(candidate) == ServiceType::Vpn
+                    && ContainerUtils::isSupportedByCurrentPlatform(candidate)
+                    && !ContainerUtils::isUnsupportedContainer(candidate)) {
+                    defaultContainer = candidate;
+                    break;
+                }
             }
         }
 
