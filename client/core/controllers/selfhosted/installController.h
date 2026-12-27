@@ -28,7 +28,8 @@ class InstallController : public QObject
     Q_OBJECT
 
 public:
-    static QString readInstalledHy2(const ServerCredentials &credentials, SshSession &ssh);
+    static QByteArray hy2DnsNetworkScript();
+    static QString readInstalledHy2(const ServerCredentials &credentials, SshSession &ssh, bool ensureDnsNetwork = false);
     static QString hy2LinkFromResponse(const QString &host, int expectedPort, const QString &response);
     bool saveHy2Profile(const QString &serverId, const QString &link, bool mergePrevious);
     explicit InstallController(SecureServersRepository* serversRepository,
@@ -62,7 +63,7 @@ public:
     void setTProxyInstallHints(const QString &hostname, const QString &email);
 
     ContainerConfig generateConfig(DockerContainer container, int port, TransportProto transportProto);
-    ErrorCode getAlreadyInstalledContainers(const ServerCredentials &credentials, QMap<DockerContainer, ContainerConfig> &installedContainers, SshSession &sshSession);
+    ErrorCode getAlreadyInstalledContainers(const ServerCredentials &credentials, QMap<DockerContainer, ContainerConfig> &installedContainers, SshSession &sshSession, bool ensureHy2Dns = false);
     
     ErrorCode scanServerForInstalledContainers(const QString &serverId);
     

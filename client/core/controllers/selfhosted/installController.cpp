@@ -1581,7 +1581,7 @@ ErrorCode InstallController::scanServerForInstalledContainers(const QString &ser
     SshSession sshSession;
 
     QMap<DockerContainer, ContainerConfig> installedContainers;
-    ErrorCode errorCode = getAlreadyInstalledContainers(credentials, installedContainers, sshSession);
+    ErrorCode errorCode = getAlreadyInstalledContainers(credentials, installedContainers, sshSession, true);
     if (errorCode != ErrorCode::NoError) {
         return errorCode;
     }
@@ -1945,7 +1945,36 @@ void InstallController::updateContainerConfigAfterInstallation(DockerContainer c
     }
 }
 
-QString InstallController::readInstalledHy2(const ServerCredentials &credentials, SshSession &ssh)
+QByteArray InstallController::hy2DnsNetworkScript()
+{
+    return R"HY2(
+echo HY2_STAGE_DNS
+net=amnezia-dns-net
+if ! docker network inspect "$net" >/dev/null 2>&1; then
+    docker network create --driver bridge --subnet=172.29.172.0/24 \
+        --opt com.docker.network.bridge.name=amn0 "$net" >/dev/null ||
+        docker network inspect "$net" >/dev/null
+fi
+[[ $(docker network inspect -f '{{.Driver}}' "$net") == bridge ]]
+subnets=$(docker network inspect -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' "$net")
+grep -Fxq '172.29.172.0/24' <<< "$subnets"
+dnsAddress() {
+    docker inspect -f '{{with index .NetworkSettings.Networks "amnezia-dns-net"}}{{.IPAddress}}{{end}}' "$name"
+}
+current=$(dnsAddress)
+if [[ -z $current ]]; then
+    opts=()
+    if [[ $(docker network connect --help) == *--gw-priority* ]]; then
+        opts+=(--gw-priority=-1)
+    fi
+    docker network connect "${opts[@]}" "$net" "$name" >/dev/null
+fi
+[[ $(dnsAddress) == 172.29.172.* ]]
+echo HY2_DNS_READY
+)HY2";
+}
+
+QString InstallController::readInstalledHy2(const ServerCredentials &credentials, SshSession &ssh, bool ensureDnsNetwork)
 {
     const QHostAddress address(credentials.hostName);
     if (address.protocol() != QAbstractSocket::IPv4Protocol || address.toString() != credentials.hostName)
@@ -1958,7 +1987,7 @@ dir=/opt/amnezia-hy2
 name=amnezia-hy2
 echo HY2_STAGE_ATTACH
 exec 9>/run/amnezia-hy2.lock
-flock -sn 9
+)HY2" + QByteArray(ensureDnsNetwork ? "flock -n 9\n" : "flock -sn 9\n") + R"HY2(
 [[ $EUID == 0 && ! -L $dir && -f $dir/.managed-v1 && $(stat -c %u:%a "$dir") == 0:700 ]]
 cd "$dir"
 read -r stored port < endpoint
@@ -1968,6 +1997,7 @@ read -r stored port < endpoint
 [[ $(docker inspect -f '{{index .Config.Labels "org.amnezia.hy2"}}' "$name") == "$ip:$port" ]]
 password=$(cat token)
 [[ $password =~ ^[a-f0-9]{64}$ ]]
+)HY2" + (ensureDnsNetwork ? hy2DnsNetworkScript() : QByteArray()) + R"HY2(
 echo "HY2_OK_${password}_$port"
 )HY2";
     const QString prefix = credentials.userName == "root" ? QString() : QStringLiteral("sudo -n ");
@@ -1978,6 +2008,8 @@ echo "HY2_OK_${password}_$port"
         output = (output + chunk).right(2048);
         return ErrorCode::NoError;
     });
+    if (ensureDnsNetwork && output.trimmed().endsWith("HY2_STAGE_DNS"))
+        return QStringLiteral("HY2_STAGE_DNS");
     return error == ErrorCode::NoError ? output : QString();
 }
 
@@ -1994,7 +2026,7 @@ QString InstallController::hy2LinkFromResponse(const QString &host, int expected
 }
 
 ErrorCode InstallController::getAlreadyInstalledContainers(const ServerCredentials &credentials,
-                                                           QMap<DockerContainer, ContainerConfig> &installedContainers, SshSession &sshSession)
+                                                           QMap<DockerContainer, ContainerConfig> &installedContainers, SshSession &sshSession, bool ensureHy2Dns)
 {
     QString stdOut;
     auto cbReadStdOut = [&](const QString &data, libssh::Client &) {
@@ -2029,7 +2061,9 @@ ErrorCode InstallController::getAlreadyInstalledContainers(const ServerCredentia
                 if (transportProtoStr != "udp" || !containerInfo.startsWith("amnezia-hy2 ")
                     || !ContainerUtils::isSupportedByCurrentPlatform(container))
                     continue;
-                const auto response = readInstalledHy2(credentials, sshSession);
+                const auto response = readInstalledHy2(credentials, sshSession, ensureHy2Dns);
+                if (response == QStringLiteral("HY2_STAGE_DNS"))
+                    return ErrorCode::ServerDockerFailedError;
                 const auto link = hy2LinkFromResponse(credentials.hostName, portStr.toInt(), response);
                 if (link.isEmpty())
                     continue;

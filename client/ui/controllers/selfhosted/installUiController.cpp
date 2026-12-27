@@ -805,6 +805,8 @@ void InstallUiController::installHysteria2(const QString &serverId, int port, bo
                 return;
             }
             message = tr("Не удалось сохранить Hysteria 2. Проверьте протоколы сервера.");
+        } else if (last == "HY2_STAGE_DNS") {
+            message = tr("Не удалось подключить Hysteria 2 к сети AmneziaDNS. Проверьте amnezia-dns-net и повторите подключение установленного протокола.");
         } else if (last == "HY2_STAGE_ATTACH") {
             message = tr("Не найдена работающая Hysteria 2, установленная этой сборкой. Проверьте Docker и адрес сервера.");
         } else if (last == "HY2_STAGE_HTTP") {
@@ -829,7 +831,7 @@ void InstallUiController::installHysteria2(const QString &serverId, int port, bo
     watcher->setFuture(QtConcurrent::run([credentials, ip, port]() -> QString {
         SshSession ssh;
         if (port == 0)
-            return InstallController::readInstalledHy2(credentials, ssh);
+            return InstallController::readInstalledHy2(credentials, ssh, true);
         // SshSession logs commands. Only send the static script and validated endpoint.
         const QByteArray script = R"HY2(
 set -Eeuo pipefail
@@ -946,6 +948,7 @@ else
 fi
 sleep 3
 [[ $(docker inspect -f '{{.State.Status}}' "$name") == running ]]
+)HY2" + InstallController::hy2DnsNetworkScript() + R"HY2(
 echo "HY2_OK_${password}_$port"
 )HY2";
         const QString sudoPrefix = credentials.userName == "root" ? QString() : QStringLiteral("sudo -n ");
@@ -956,6 +959,8 @@ echo "HY2_OK_${password}_$port"
             output = (output + chunk).right(2048);
             return ErrorCode::NoError;
         });
+        if (output.trimmed().endsWith("HY2_STAGE_DNS"))
+            return QStringLiteral("HY2_STAGE_DNS");
         return error == ErrorCode::NoError ? output : QString();
     }));
 }
