@@ -1,3 +1,4 @@
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QDebug>
@@ -9,6 +10,7 @@
 
 #include "utils/testCoreController.h"
 #include "core/models/serverDescription.h"
+#include "core/utils/constants/configKeys.h"
 #include "ui/models/serversModel.h"
 #include "utils/testUtils.h"
 #include "vpnConnection.h"
@@ -71,6 +73,93 @@ private slots:
         if (m_coreController->m_serversModel) {
             m_coreController->m_serversModel->updateModel(QVector<ServerDescription>(), QString{});
         }
+    }
+
+
+    void testHysteria2Import_data() {
+        QTest::addColumn<QString>("link");
+        QTest::addColumn<QString>("host");
+        QTest::addColumn<int>("port");
+        QTest::addColumn<QString>("auth");
+        QTest::addColumn<QString>("sni");
+        QTest::addColumn<QString>("obfsPassword");
+        QTest::newRow("default port and encoded auth")
+            << QStringLiteral("hysteria2://secret%40token@vpn.example/#Test")
+            << QStringLiteral("vpn.example") << 443 << QStringLiteral("secret@token")
+            << QStringLiteral("vpn.example") << QString();
+        QTest::newRow("userpass and SNI")
+            << QStringLiteral("hy2://user:pass%3Aword@vpn.example:8443/?sni=cert.example&insecure=0")
+            << QStringLiteral("vpn.example") << 8443 << QStringLiteral("user:pass:word")
+            << QStringLiteral("cert.example") << QString();
+        QTest::newRow("salamander")
+            << QStringLiteral("hy2://token@vpn.example:8443/?obfs=salamander&obfs-password=my%20secret")
+            << QStringLiteral("vpn.example") << 8443 << QStringLiteral("token")
+            << QStringLiteral("vpn.example") << QStringLiteral("my secret");
+        QTest::newRow("IPv6")
+            << QStringLiteral("hy2://token@[2001:db8::1]:443/?sni=cert.example")
+            << QStringLiteral("2001:db8::1") << 443 << QStringLiteral("token")
+            << QStringLiteral("cert.example") << QString();
+    }
+
+    void testHysteria2Import() {
+        QFETCH(QString, link);
+        QFETCH(QString, host);
+        QFETCH(int, port);
+        QFETCH(QString, auth);
+        QFETCH(QString, sni);
+        QFETCH(QString, obfsPassword);
+        const auto result = m_coreController->m_importCoreController->extractConfigFromData(link);
+        QCOMPARE(result.errorCode, ErrorCode::NoError);
+        QCOMPARE(result.config.value(configKey::hostName).toString(), host);
+        QCOMPARE(result.config.value(configKey::defaultContainer).toString(), QStringLiteral("amnezia-xray"));
+        QVERIFY(result.config.value(configKey::description).toString().startsWith(QStringLiteral("Hysteria 2")));
+        const QJsonObject container = result.config.value(configKey::containers).toArray().first().toObject();
+        const QJsonObject profile = container.value(configKey::xray).toObject();
+        QVERIFY(profile.value(configKey::isThirdPartyConfig).toBool());
+        const QJsonObject native = QJsonDocument::fromJson(
+            profile.value(configKey::lastConfig).toString().toUtf8()).object();
+        const QJsonObject inbound = native.value("inbounds").toArray().first().toObject();
+        QCOMPARE(inbound.value("protocol").toString(), QStringLiteral("socks"));
+        QCOMPARE(inbound.value("listen").toString(), QStringLiteral("127.0.0.1"));
+        QVERIFY(inbound.value("settings").toObject().value("udp").toBool());
+        const QJsonObject outbound = native.value("outbounds").toArray().first().toObject();
+        QCOMPARE(outbound.value("protocol").toString(), QStringLiteral("hysteria"));
+        const QJsonObject settings = outbound.value("settings").toObject();
+        QCOMPARE(settings.value("version").toInt(), 2);
+        QCOMPARE(settings.value("address").toString(), host);
+        QCOMPARE(settings.value("port").toInt(), port);
+        const QJsonObject stream = outbound.value("streamSettings").toObject();
+        QCOMPARE(stream.value("network").toString(), QStringLiteral("hysteria"));
+        QCOMPARE(stream.value("security").toString(), QStringLiteral("tls"));
+        QCOMPARE(stream.value("tlsSettings").toObject().value("serverName").toString(), sni);
+        QVERIFY(!stream.value("tlsSettings").toObject().contains("allowInsecure"));
+        QCOMPARE(stream.value("hysteriaSettings").toObject().value("auth").toString(), auth);
+        if (!obfsPassword.isEmpty()) {
+            const QJsonObject mask = stream.value("finalmask").toObject().value("udp").toArray().first().toObject();
+            QCOMPARE(mask.value("type").toString(), QStringLiteral("salamander"));
+            QCOMPARE(mask.value("settings").toObject().value("password").toString(), obfsPassword);
+        } else {
+            QVERIFY(!stream.contains("finalmask"));
+        }
+    }
+
+    void testHysteria2RejectsUnsupportedOptions_data() {
+        QTest::addColumn<QString>("link");
+        QTest::newRow("insecure TLS") << QStringLiteral("hy2://token@vpn.example/?insecure=1");
+        QTest::newRow("certificate pin") << QStringLiteral("hy2://token@vpn.example/?pinSHA256=abc");
+        QTest::newRow("port hopping") << QStringLiteral("hy2://token@vpn.example:1000-2000/");
+        QTest::newRow("missing host") << QStringLiteral("hy2://token@/");
+        QTest::newRow("zero port") << QStringLiteral("hy2://token@vpn.example:0/");
+        QTest::newRow("unsupported obfuscation") << QStringLiteral("hy2://token@vpn.example/?obfs=gecko&obfs-password=abc");
+        QTest::newRow("duplicate SNI") << QStringLiteral("hy2://token@vpn.example/?sni=a.example&sni=b.example");
+        QTest::newRow("missing obfs password") << QStringLiteral("hy2://token@vpn.example/?obfs=salamander");
+    }
+
+    void testHysteria2RejectsUnsupportedOptions() {
+        QFETCH(QString, link);
+        const auto result = m_coreController->m_importCoreController->extractConfigFromData(link);
+        QCOMPARE(result.errorCode, ErrorCode::ImportInvalidConfigError);
+        QVERIFY(result.config.isEmpty());
     }
 
     void testMultipleImports() {
