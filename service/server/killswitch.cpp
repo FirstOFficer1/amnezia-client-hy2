@@ -72,7 +72,18 @@ bool KillSwitch::refresh(bool enabled)
 #ifdef Q_OS_WIN
     QSettings RegHLM("HKEY_LOCAL_MACHINE\\Software\\" + QString(ORGANIZATION_NAME)
                              + "\\" + QString(APPLICATION_NAME), QSettings::NativeFormat);
+    auto *firewall = WindowsFirewall::create(this);
+    const bool previous = isStrictKillSwitchEnabled();
+    if (!firewall || !firewall->replaceStrictPolicy(enabled))
+        return false;
     RegHLM.setValue("strictKillSwitchEnabled", enabled);
+    RegHLM.sync();
+    if (RegHLM.status() != QSettings::NoError || isStrictKillSwitchEnabled() != enabled) {
+        firewall->replaceStrictPolicy(previous);
+        RegHLM.setValue("strictKillSwitchEnabled", previous);
+        return false;
+    }
+    return true;
 #endif
 
 #if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
@@ -150,7 +161,8 @@ bool KillSwitch::disableKillSwitch() {
     if (isStrictKillSwitchEnabled()) {
         return disableAllTraffic();
     }
-    return WindowsFirewall::create(this)->allowAllTraffic();
+    auto *firewall = WindowsFirewall::create(this);
+    return firewall && firewall->allowAllTraffic();
 #endif
 
     m_allowedRanges.clear();
@@ -159,7 +171,8 @@ bool KillSwitch::disableKillSwitch() {
 
 bool KillSwitch::disableAllTraffic() {
 #ifdef Q_OS_WIN
-    WindowsFirewall::create(this)->enableInterface(-1);
+    auto *firewall = WindowsFirewall::create(this);
+    return firewall && firewall->replaceStrictPolicy(true);
 #endif
 #ifdef Q_OS_LINUX
     if (!LinuxFirewall::isInstalled()) {
@@ -204,9 +217,11 @@ bool KillSwitch::resetAllowedRange(const QStringList &ranges) {
 
 #ifdef Q_OS_WIN
     if (isStrictKillSwitchEnabled()) {
-        WindowsFirewall::create(this)->enableInterface(-1);
+        if (!disableAllTraffic())
+            return false;
     }
-    WindowsFirewall::create(this)->allowTrafficRange(m_allowedRanges);
+    auto *firewall = WindowsFirewall::create(this);
+    return firewall && firewall->allowTrafficRange(m_allowedRanges);
 #endif
 
     return true;
@@ -288,7 +303,13 @@ bool KillSwitch::enablePeerTraffic(const QJsonObject &configStr) {
 
     // killSwitch toggle
     if (QVariant(configStr.value(amnezia::configKey::killSwitchOption).toString()).toBool()) {
-        WindowsFirewall::create(this)->enablePeerTraffic(config);
+        if (isStrictKillSwitchEnabled()) {
+            config.m_primaryDnsServer.clear();
+            config.m_secondaryDnsServer.clear();
+        }
+        auto *firewall = WindowsFirewall::create(this);
+        if (!firewall || !firewall->enablePeerTraffic(config))
+            return false;
     }
 
     WindowsDaemon::instance()->prepareActivation(config, inetAdapterIndex);
@@ -299,10 +320,14 @@ bool KillSwitch::enablePeerTraffic(const QJsonObject &configStr) {
 
 bool KillSwitch::enableKillSwitch(const QJsonObject &configStr, int vpnAdapterIndex) {
 #ifdef Q_OS_WIN
-    if (configStr.value("splitTunnelType").toInt() != 0) {
-        WindowsFirewall::create(this)->allowAllTraffic();
-    }
-    return WindowsFirewall::create(this)->enableInterface(vpnAdapterIndex);
+    auto *firewall = WindowsFirewall::create(this);
+    if (!firewall || vpnAdapterIndex < 0)
+        return false;
+    if (isStrictKillSwitchEnabled())
+        return firewall->replaceStrictPolicy(true, vpnAdapterIndex);
+    if (configStr.value("splitTunnelType").toInt() != 0 && !firewall->allowAllTraffic())
+        return false;
+    return firewall->enableInterface(vpnAdapterIndex);
 #endif
 
 #if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)

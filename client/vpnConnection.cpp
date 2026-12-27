@@ -61,7 +61,15 @@ void VpnConnection::onBytesChanged(quint64 receivedBytes, quint64 sentBytes)
 
 void VpnConnection::onKillSwitchModeChanged(bool enabled)
 {
-#ifdef AMNEZIA_DESKTOP
+#ifdef Q_OS_WIN
+    const auto state = connectionState();
+    const bool idle = state == Vpn::ConnectionState::Disconnected || state == Vpn::ConnectionState::Error;
+    const bool success = idle && IpcClient::withInterface([enabled](QSharedPointer<IpcInterfaceReplica> iface) {
+        auto reply = iface->refreshKillSwitch(enabled);
+        return reply.waitForFinished(5000) && reply.returnValue();
+    });
+    emit killSwitchModeApplied(success);
+#elif defined(AMNEZIA_DESKTOP)
     IpcClient::withInterface([enabled](QSharedPointer<IpcInterfaceReplica> iface){
         QRemoteObjectPendingReply<bool> reply = iface->refreshKillSwitch(enabled);
         if (reply.waitForFinished() && reply.returnValue())

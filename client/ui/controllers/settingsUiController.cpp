@@ -242,8 +242,38 @@ bool SettingsUiController::isKillSwitchEnabled()
     return m_settingsController->isKillSwitchEnabled();
 }
 
+void SettingsUiController::requestKillSwitchChange(bool enabled, bool strict)
+{
+    if (m_killSwitchPending)
+        return;
+    m_requestedEnabled = enabled;
+    m_requestedStrict = enabled && strict;
+    m_killSwitchPending = true;
+    emit killSwitchPendingChanged();
+    emit killSwitchModeRequested(m_requestedStrict);
+}
+
+void SettingsUiController::finishKillSwitchChange(bool success)
+{
+    if (!m_killSwitchPending)
+        return;
+    if (success) {
+        m_settingsController->toggleKillSwitch(m_requestedEnabled);
+        m_settingsController->toggleStrictKillSwitch(m_requestedStrict);
+    }
+    m_killSwitchPending = false;
+    emit killSwitchPendingChanged();
+    emit killSwitchEnabledChanged();
+    emit strictKillSwitchEnabledChanged(isStrictKillSwitchEnabled());
+    if (!success)
+        emit errorOccurred(ErrorCode::AmneziaServiceConnectionFailed);
+}
+
 void SettingsUiController::toggleKillSwitch(bool enable)
 {
+#ifdef Q_OS_WIN
+    requestKillSwitchChange(enable, false);
+#else
     m_settingsController->toggleKillSwitch(enable);
     emit killSwitchEnabledChanged();
     if (enable == false) {
@@ -251,6 +281,7 @@ void SettingsUiController::toggleKillSwitch(bool enable)
     } else {
         emit strictKillSwitchEnabledChanged(isStrictKillSwitchEnabled());
     }
+#endif
 }
 
 bool SettingsUiController::isStrictKillSwitchEnabled()
@@ -260,8 +291,12 @@ bool SettingsUiController::isStrictKillSwitchEnabled()
 
 void SettingsUiController::toggleStrictKillSwitch(bool enable)
 {
+#ifdef Q_OS_WIN
+    requestKillSwitchChange(isKillSwitchEnabled(), enable);
+#else
     m_settingsController->toggleStrictKillSwitch(enable);
     emit strictKillSwitchEnabledChanged(enable);
+#endif
 }
 
 bool SettingsUiController::isNotificationPermissionGranted()

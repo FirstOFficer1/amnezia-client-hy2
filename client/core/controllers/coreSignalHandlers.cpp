@@ -475,8 +475,15 @@ void CoreSignalHandlers::initBackNavigationHandler()
 
 void CoreSignalHandlers::initStrictKillSwitchHandler()
 {
+#ifdef Q_OS_WIN
+    connect(m_coreController->m_settingsUiController, &SettingsUiController::killSwitchModeRequested,
+            m_coreController->m_connectionController, &ConnectionController::onKillSwitchModeChanged);
+    connect(m_coreController->m_connectionController, &ConnectionController::killSwitchModeApplied,
+            m_coreController->m_settingsUiController, &SettingsUiController::finishKillSwitchChange);
+#else
     connect(m_coreController->m_settingsUiController, &SettingsUiController::strictKillSwitchEnabledChanged, m_coreController->m_connectionController,
             &ConnectionController::onKillSwitchModeChanged);
+#endif
 }
 
 void CoreSignalHandlers::initAndroidSettingsHandler()

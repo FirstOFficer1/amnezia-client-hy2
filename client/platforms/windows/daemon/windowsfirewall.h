@@ -39,6 +39,7 @@ class WindowsFirewall final : public QObject {
   ~WindowsFirewall() override;
 
   bool enableInterface(int vpnAdapterIndex);
+  bool replaceStrictPolicy(bool enabled, int vpnAdapterIndex = -1);
   bool enableLanBypass(const QList<IPAddress>& ranges);
   bool enablePeerTraffic(const InterfaceConfig& config);
   bool disablePeerTraffic(const QString& pubkey);

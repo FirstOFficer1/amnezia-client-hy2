@@ -64,6 +64,7 @@ signals:
     void vpnProtocolError(amnezia::ErrorCode error);
 
     void serviceIsNotReady();
+    void killSwitchModeApplied(bool success);
 
 protected slots:
     void onBytesChanged(quint64 receivedBytes, quint64 sentBytes);

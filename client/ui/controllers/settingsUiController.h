@@ -21,6 +21,9 @@ public:
     Q_PROPERTY(QString secondaryDns READ getSecondaryDns WRITE setSecondaryDns NOTIFY secondaryDnsChanged)
     Q_PROPERTY(bool isLoggingEnabled READ isLoggingEnabled WRITE toggleLogging NOTIFY loggingStateChanged)
     Q_PROPERTY(bool isNotificationPermissionGranted READ isNotificationPermissionGranted NOTIFY onNotificationStateChanged)
+    Q_PROPERTY(bool killSwitchPending READ killSwitchPending NOTIFY killSwitchPendingChanged)
+    bool killSwitchPending() const { return m_killSwitchPending; }
+    void finishKillSwitchChange(bool success);
     Q_PROPERTY(bool isKillSwitchEnabled READ isKillSwitchEnabled WRITE toggleKillSwitch NOTIFY killSwitchEnabledChanged)
     Q_PROPERTY(bool strictKillSwitchEnabled READ isStrictKillSwitchEnabled WRITE toggleStrictKillSwitch NOTIFY strictKillSwitchEnabledChanged)
 
@@ -108,6 +111,8 @@ signals:
     void primaryDnsChanged();
     void secondaryDnsChanged();
     void loggingStateChanged();
+    void killSwitchModeRequested(bool strict);
+    void killSwitchPendingChanged();
     void killSwitchEnabledChanged();
     void strictKillSwitchEnabledChanged(bool enabled);
 
@@ -140,6 +145,10 @@ signals:
     void startMinimizedChanged();
 
 private:
+    void requestKillSwitchChange(bool enabled, bool strict);
+    bool m_killSwitchPending = false;
+    bool m_requestedEnabled = false;
+    bool m_requestedStrict = false;
     SettingsController* m_settingsController;
     ServersController* m_serversController;
 };

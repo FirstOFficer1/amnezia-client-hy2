@@ -288,8 +288,10 @@ ErrorCode XrayProtocol::setupRouting()
                             qCritical() << "Failed to enable killswitch";
                             return ErrorCode::InternalError;
                         }
-                    } else
-                        qWarning() << "Failed to get vpnAdapterIndex. Killswitch disabled";
+                    } else {
+                        qCritical() << "KillSwitch requires a VPN adapter";
+                        return ErrorCode::InternalError;
+                    }
                 }
 
                 if (m_routeMode == amnezia::RouteMode::VpnAllSites) {
@@ -322,8 +324,12 @@ ErrorCode XrayProtocol::setupRouting()
                         qCritical() << "Failed to enable peer traffic";
                         return ErrorCode::InternalError;
                     }
-                } else
+                } else if (killSwitchEnabled) {
+                    qCritical() << "KillSwitch requires both adapter indexes";
+                    return ErrorCode::InternalError;
+                } else {
                     qWarning() << "Failed to get adapter indexes. Split-tunneling disabled";
+                }
 #endif
                 return ErrorCode::NoError;
             },

@@ -42,6 +42,42 @@ private slots:
         m_settings->clearSettings();
     }
 
+#ifdef Q_OS_WIN
+    void testStrictModeRequiresServiceConfirmation() {
+        SettingsUiController isolated(m_coreController->m_settingsController, m_coreController->m_serversController);
+        auto *ui = &isolated;
+        QSignalSpy requests(ui, &SettingsUiController::killSwitchModeRequested);
+        ui->toggleKillSwitch(true);
+        ui->finishKillSwitchChange(true);
+        QVERIFY(ui->isKillSwitchEnabled());
+        QVERIFY(!ui->isStrictKillSwitchEnabled());
+        ui->toggleStrictKillSwitch(true);
+        QVERIFY(ui->killSwitchPending());
+        QVERIFY(!ui->isStrictKillSwitchEnabled());
+        ui->toggleStrictKillSwitch(false);
+        QCOMPARE(requests.size(), 2);
+        QVERIFY(requests.last().first().toBool());
+        ui->finishKillSwitchChange(true);
+        QVERIFY(ui->isStrictKillSwitchEnabled());
+        ui->toggleStrictKillSwitch(false);
+        ui->finishKillSwitchChange(false);
+        QVERIFY(ui->isStrictKillSwitchEnabled());
+        QVERIFY(!ui->killSwitchPending());
+        ui->toggleStrictKillSwitch(false);
+        QVERIFY(!requests.last().first().toBool());
+        ui->finishKillSwitchChange(true);
+        QVERIFY(!ui->isStrictKillSwitchEnabled());
+        QVERIFY(ui->isKillSwitchEnabled());
+        ui->toggleStrictKillSwitch(true);
+        ui->finishKillSwitchChange(true);
+        ui->toggleKillSwitch(false);
+        ui->finishKillSwitchChange(true);
+        QVERIFY(!ui->isStrictKillSwitchEnabled());
+        QVERIFY(!ui->isKillSwitchEnabled());
+        QVERIFY(!ui->killSwitchPending());
+    }
+#endif
+
     void testDnsSettingsSignals() {
         QSignalSpy primaryDnsChangedSpy(m_coreController->m_settingsUiController, &SettingsUiController::primaryDnsChanged);
         QSignalSpy secondaryDnsChangedSpy(m_coreController->m_settingsUiController, &SettingsUiController::secondaryDnsChanged);

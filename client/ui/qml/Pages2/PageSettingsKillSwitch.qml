@@ -13,6 +13,10 @@ import "../Config"
 PageType {
     id: root
 
+    readonly property bool canChangeMode: !ConnectionController.isConnected
+                                         && !ConnectionController.isConnectionInProgress
+                                         && !SettingsController.killSwitchPending
+
     FlickableType {
         id: flickable
 
@@ -48,7 +52,7 @@ PageType {
                     Layout.fillWidth: true
 
                     visible: GC.isDesktop()
-                    enabled: !ConnectionController.isConnected
+                    enabled: root.canChangeMode
 
                     text: qsTr("KillSwitch")
 
@@ -65,7 +69,7 @@ PageType {
                         checked: SettingsController.isKillSwitchEnabled
 
                         onToggled: {
-                            if (!ConnectionController.isConnected) {
+                            if (root.canChangeMode) {
                                 SettingsController.isKillSwitchEnabled = checked
                             } else {
                                 PageController.showNotificationMessage(qsTr("KillSwitch settings cannot be changed during an active connection"))
@@ -102,7 +106,7 @@ PageType {
 
                         Layout.fillWidth: true
 
-                        enabled: SettingsController.isKillSwitchEnabled && !ConnectionController.isConnected
+                        enabled: SettingsController.isKillSwitchEnabled && root.canChangeMode
                         checked: !SettingsController.strictKillSwitchEnabled
 
                         text: qsTr("Soft KillSwitch")
@@ -118,8 +122,8 @@ PageType {
 
                         Layout.fillWidth: true
 
-                        visible: false
-                        enabled: false
+                        visible: Qt.platform.os === "windows"
+                        enabled: visible && SettingsController.isKillSwitchEnabled && root.canChangeMode
                         checked: SettingsController.strictKillSwitchEnabled
 
                         text: qsTr("Strict KillSwitch")
@@ -132,7 +136,8 @@ PageType {
                             var noButtonText = qsTr("Cancel")
 
                             var yesButtonFunction = function() {
-                                SettingsController.strictKillSwitchEnabled = true
+                                if (root.canChangeMode && SettingsController.isKillSwitchEnabled)
+                                    SettingsController.strictKillSwitchEnabled = true
                             }
                             var noButtonFunction = function() {
                             }

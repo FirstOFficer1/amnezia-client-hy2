@@ -140,7 +140,7 @@ WindowsFirewall::WindowsFirewall(HANDLE session, QObject* parent)
 WindowsFirewall::~WindowsFirewall() {
   MZ_COUNT_DTOR(WindowsFirewall);
   if (m_sessionHandle != INVALID_HANDLE_VALUE) {
-    CloseHandle(m_sessionHandle);
+    FwpmEngineClose0(m_sessionHandle);
   }
 }
 
@@ -171,6 +171,54 @@ bool WindowsFirewall::initSublayer() {
          ensureSublayer(wfp, ST_FW_WINFW_DNS_SUBLAYER_KEY,
                         L"Amnezia-SplitTunnel-DNS-Sublayer",
                         L"DNS filters for split tunneling");
+}
+
+bool WindowsFirewall::replaceStrictPolicy(bool enabled, int vpnAdapterIndex) {
+  if (FwpmTransactionBegin0(m_sessionHandle, 0) != ERROR_SUCCESS)
+    return false;
+
+  const auto active = m_activeRules;
+  const auto peers = m_peerRules;
+  auto rollback = qScopeGuard([&] {
+    FwpmTransactionAbort0(m_sessionHandle);
+    m_activeRules = active;
+    m_peerRules = peers;
+  });
+  const auto remove = [this](uint64_t id) {
+    const auto result = FwpmFilterDeleteById0(m_sessionHandle, id);
+    return result == ERROR_SUCCESS || result == FWP_E_FILTER_NOT_FOUND;
+  };
+  for (auto id : active)
+    if (!remove(id)) return false;
+  for (auto id : peers)
+    if (!remove(id)) return false;
+  m_activeRules.clear();
+  m_peerRules.clear();
+
+  if (enabled) {
+    for (const auto& layer : {FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+                              FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6}) {
+      FWPM_FILTER0 filter{};
+      filter.action.type = FWP_ACTION_BLOCK;
+      filter.weight.type = FWP_UINT8;
+      filter.weight.uint8 = LOW_WEIGHT;
+      filter.subLayerKey = ST_FW_WINFW_BASELINE_SUBLAYER_KEY;
+      filter.layerKey = layer;
+      if (!enableFilter(&filter, "Strict KillSwitch", "Block non-VPN traffic"))
+        return false;
+    }
+    if (vpnAdapterIndex >= 0 &&
+        !allowTrafficOfAdapter(vpnAdapterIndex, MED_WEIGHT, "Allow VPN adapter"))
+      return false;
+    if (!allowLoopbackTraffic(MED_WEIGHT, "Allow loopback %1") ||
+        !allowDHCPTraffic(MED_WEIGHT, "Allow DHCP") ||
+        !allowTrafficForAppOnAll(QCoreApplication::applicationFilePath(), MAX_WEIGHT, "Allow VPN service"))
+      return false;
+  }
+  if (FwpmTransactionCommit0(m_sessionHandle) != ERROR_SUCCESS)
+    return false;
+  rollback.dismiss();
+  return true;
 }
 
 bool WindowsFirewall::enableInterface(int vpnAdapterIndex) {
@@ -451,6 +499,7 @@ bool WindowsFirewall::allowTrafficForAppOnAll(const QString& exePath,
     WindowsUtils::windowsLog("FwpmGetAppIdFromFileName0 failure");
     return false;
   }
+  auto releaseAppId = qScopeGuard([&] { FwpmFreeMemory0(reinterpret_cast<void**>(&appID)); });
   // Condition: Request must come from the .exe
   FWPM_FILTER_CONDITION0 conds;
   conds.fieldKey = FWPM_CONDITION_ALE_APP_ID;
