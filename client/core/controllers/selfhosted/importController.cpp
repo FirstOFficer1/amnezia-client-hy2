@@ -199,6 +199,10 @@ ImportController::ImportResult ImportController::extractConfigFromData(const QSt
             result.errorCode = ErrorCode::ImportInvalidConfigError;
             return result;
         }
+        auto tunnel = result.config.value(configKey::containers).toArray().at(0).toObject();
+        tunnel[configKey::container] = QStringLiteral("amnezia-hy2");
+        result.config[configKey::containers] = QJsonArray { tunnel };
+        result.config[configKey::defaultContainer] = QStringLiteral("amnezia-hy2");
         result.config[configKey::hostName] = host;
         result.configType = ConfigTypes::Xray;
         return result;

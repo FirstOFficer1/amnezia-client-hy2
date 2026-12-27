@@ -70,6 +70,7 @@ QMap<DockerContainer, QString> ContainerUtils::containerHumanNames()
              { DockerContainer::Awg, "AmneziaWG" },
              { DockerContainer::Awg2, "AmneziaWG" },
              { DockerContainer::Xray, "XRay" },
+             { DockerContainer::Hy2, "Hysteria 2" },
              { DockerContainer::Ipsec, QObject::tr("IPsec") },
              { DockerContainer::SSXray, "Shadowsocks"},
 
@@ -101,6 +102,7 @@ QMap<DockerContainer, QString> ContainerUtils::containerDescriptions()
              { DockerContainer::Awg2,
                QObject::tr("AmneziaWG is a special protocol from Amnezia based on WireGuard. "
                            "It provides high connection speed and ensures stable operation even in the most challenging network conditions.") },
+             { DockerContainer::Hy2, QObject::tr("Hysteria 2 передаёт трафик через QUIC по UDP и защищает соединение с помощью TLS.") },
              { DockerContainer::Xray,
                QObject::tr("XRay with REALITY masks VPN traffic as web traffic and protects against active probing. "
                            "It is highly resistant to detection and offers high speed.") },
@@ -159,6 +161,7 @@ QMap<DockerContainer, QString> ContainerUtils::containerDetailedDescriptions()
                       "* Minimal settings required\n"
                       "* Undetectable by traffic analysis systems (DPI)\n"
                       "* Operates over UDP protocol") },
+        { DockerContainer::Hy2, QObject::tr("Hysteria 2 работает через UDP. Для новой установки нужен публичный IPv4, Docker, systemd и доступный извне TCP 80 для выпуска и продления сертификата. Если протокол уже установлен, можно подключить его по SSH без переустановки.") },
         { DockerContainer::Xray,
           QObject::tr("REALITY is an innovative protocol developed by the creators of XRay, designed specifically to combat high levels of internet censorship. "
                       "REALITY identifies censorship systems during the TLS handshake, "
@@ -224,6 +227,7 @@ Proto ContainerUtils::defaultProtocol(DockerContainer c)
     case DockerContainer::WireGuard: return Proto::WireGuard;
     case DockerContainer::Awg2: return Proto::Awg;
     case DockerContainer::Awg: return Proto::Awg;
+    case DockerContainer::Hy2:
     case DockerContainer::Xray: return Proto::Xray;
     case DockerContainer::Ipsec: return Proto::Ikev2;
     case DockerContainer::SSXray: return Proto::SSXray;
@@ -295,6 +299,7 @@ bool ContainerUtils::isSupportedByCurrentPlatform(DockerContainer c)
 
 #elif defined(Q_OS_ANDROID)
     switch (c) {
+    case DockerContainer::Hy2: return true;
     case DockerContainer::WireGuard: return true;
     case DockerContainer::OpenVpn: return true;
     case DockerContainer::Awg2: return true;
@@ -366,6 +371,7 @@ bool ContainerUtils::isShareable(DockerContainer container)
     }
 
     switch (container) {
+    case DockerContainer::Hy2: return false; // no per-user provisioning
     case DockerContainer::TorWebSite: return false;
     case DockerContainer::Dns: return false;
     case DockerContainer::Sftp: return false;
@@ -400,7 +406,8 @@ QJsonObject ContainerUtils::getProtocolConfigFromContainer(const Proto protocol,
 int ContainerUtils::installPageOrder(DockerContainer container)
 {
     switch (container) {
-    case DockerContainer::OpenVpn: return 4;
+    case DockerContainer::Hy2: return 4;
+    case DockerContainer::OpenVpn: return 5;
     case DockerContainer::WireGuard: return 2;
     case DockerContainer::Awg2: return 1;
     case DockerContainer::Xray: return 3;

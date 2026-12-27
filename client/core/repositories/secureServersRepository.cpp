@@ -24,6 +24,24 @@ QJsonObject withoutStorageServerId(const QJsonObject &json)
 {
     QJsonObject o = json;
     o.remove(QString(configKey::storageServerId));
+    // Older builds stored single HY2 imports as Xray. Inspect the outbound,
+    // never the display name or IP. Leave ordinary REALITY profiles untouched.
+    const auto list = o.value(configKey::containers).toArray();
+    if (list.size() == 1 && o.value(configKey::defaultContainer).toString() == configKey::amneziaXray) {
+        auto item = list.first().toObject();
+        const auto engine = item.value(configKey::xray).toObject();
+        if (engine.value(configKey::isThirdPartyConfig).toBool()
+            && item.value(configKey::container).toString() == configKey::amneziaXray) {
+            const auto native = QJsonDocument::fromJson(engine.value(configKey::lastConfig).toString().toUtf8()).object();
+            const auto out = native.value("outbounds").toArray();
+            if (out.size() == 1 && out.first().toObject().value("protocol").toString() == "hysteria"
+                && out.first().toObject().value("settings").toObject().value("version").toInt() == 2) {
+                item[configKey::container] = QStringLiteral("amnezia-hy2");
+                o[configKey::containers] = QJsonArray { item };
+                o[configKey::defaultContainer] = QStringLiteral("amnezia-hy2");
+            }
+        }
+    }
     return o;
 }
 

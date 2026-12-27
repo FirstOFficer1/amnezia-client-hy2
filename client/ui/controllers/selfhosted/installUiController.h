@@ -63,7 +63,7 @@ public:
     bool hy2Busy() const { return m_hy2Busy; }
 
 public slots:
-    void installHysteria2(const QString &serverId, int port);
+    void installHysteria2(const QString &serverId, int port, bool mergePrevious);
     void install(DockerContainer container, int port, TransportProto transportProto, const QString &serverId);
     void setProcessedServerCredentials(const QString &hostName, const QString &userName, const QString &secretData);
     void clearProcessedServerCredentials();

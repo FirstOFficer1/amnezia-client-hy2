@@ -768,11 +768,11 @@ void InstallUiController::updateProtocolConfigModel(const QString &serverId, int
     }
 }
 
-void InstallUiController::installHysteria2(const QString &serverId, int port)
+void InstallUiController::installHysteria2(const QString &serverId, int port, bool mergePrevious)
 {
     if (m_hy2Busy)
         return;
-    if (!m_serversController->selfHostedAdminConfig(serverId).has_value() || port < 1 || port > 65535) {
+    if (!m_serversController->selfHostedAdminConfig(serverId).has_value() || port < 0 || port > 65535) {
         emit hy2Result(serverId, tr("Нужны права администратора и порт 1–65535."));
         return;
     }
@@ -786,19 +786,24 @@ void InstallUiController::installHysteria2(const QString &serverId, int port)
     m_hy2Busy = true;
     emit hy2BusyChanged();
     auto *watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, serverId, ip, port]() {
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, serverId, ip, port, mergePrevious]() {
         const QString output = watcher->result().trimmed();
         watcher->deleteLater();
         m_hy2Busy = false;
         emit hy2BusyChanged();
         const QString last = output.section('\n', -1).trimmed();
-        const auto match = QRegularExpression(QStringLiteral("^HY2_OK_([0-9a-f]{64})$")).match(last);
+        const auto match = QRegularExpression(QStringLiteral("^HY2_OK_([0-9a-f]{64})_([1-9][0-9]{0,4})$")).match(last);
         QString message;
-        if (match.hasMatch()) {
-            const QString link = QStringLiteral("hy2://%1@%2:%3").arg(match.captured(1), ip).arg(port);
-            message = m_installController->saveHy2Profile(link)
-                    ? tr("Контейнер запущен. Выберите профиль Hysteria 2 в списке серверов и проверьте подключение.")
-                    : tr("Контейнер запущен, но профиль не сохранён. Повторите установку с тем же портом.");
+        if (match.hasMatch() && match.captured(2).toInt() <= 65535
+            && (!port || port == match.captured(2).toInt())) {
+            const QString link = QStringLiteral("hy2://%1@%2:%3").arg(match.captured(1), ip, match.captured(2));
+            if (m_installController->saveHy2Profile(serverId, link, mergePrevious)) {
+                emit installContainerFinished(tr("Hysteria 2 добавлена в протоколы сервера"), false);
+                return;
+            }
+            message = tr("Не удалось сохранить Hysteria 2. Проверьте протоколы сервера.");
+        } else if (last == "HY2_STAGE_ATTACH") {
+            message = tr("Не найдена работающая Hysteria 2, установленная этой сборкой. Проверьте Docker и адрес сервера.");
         } else if (last == "HY2_STAGE_HTTP") {
             message = tr("Для выпуска сертификата освободите TCP 80.");
         } else if (last == "HY2_STAGE_UDP") {
@@ -828,6 +833,21 @@ port=$2
 dir=/opt/amnezia-hy2
 name=amnezia-hy2
 unit=/etc/systemd/system/$name-renew
+# Port zero is read-only recovery of a previously provisioned endpoint.
+if [[ $port == 0 ]]; then
+    echo HY2_STAGE_ATTACH
+    [[ $EUID == 0 && ! -L $dir && -f $dir/.managed-v1 && $(stat -c %u:%a "$dir") == 0:700 ]]
+    cd "$dir"
+    read -r stored port < endpoint
+    [[ $stored == "$ip" && $port =~ ^[1-9][0-9]{0,4}$ ]]
+    (( port <= 65535 ))
+    [[ $(docker inspect -f '{{.State.Status}}' "$name") == running ]]
+    [[ $(docker inspect -f '{{index .Config.Labels "org.amnezia.hy2"}}' "$name") == "$ip:$port" ]]
+    password=$(cat token)
+    [[ $password =~ ^[a-f0-9]{64}$ ]]
+    echo "HY2_OK_${password}_$port"
+    exit 0
+fi
 echo HY2_STAGE_PREFLIGHT
 [[ $EUID == 0 && $ip =~ ^[0-9.]+$ && $port =~ ^[1-9][0-9]{0,4}$ ]]
 (( port <= 65535 ))
@@ -935,7 +955,7 @@ else
 fi
 sleep 3
 [[ $(docker inspect -f '{{.State.Status}}' "$name") == running ]]
-echo "HY2_OK_$password"
+echo "HY2_OK_${password}_$port"
 )HY2";
         const QString sudoPrefix = credentials.userName == "root" ? QString() : QStringLiteral("sudo -n ");
         const QString cmd = QStringLiteral("echo %1 | base64 -d | %2bash -s -- %3 %4")

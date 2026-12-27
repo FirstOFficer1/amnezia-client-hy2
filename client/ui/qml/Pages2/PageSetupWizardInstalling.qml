@@ -29,6 +29,13 @@ PageType {
     Connections {
         target: InstallController
 
+        function onHy2Result(serverId, message) {
+            if (serverId === ServersUiController.processedServerId) {
+                PageController.closePage()
+                PageController.showErrorMessage(message)
+            }
+        }
+
         function onInstallContainerFinished(finishedMessage, isServiceInstall) {
             PageController.closePage() // close installing page
             PageController.closePage() // close protocol settings page

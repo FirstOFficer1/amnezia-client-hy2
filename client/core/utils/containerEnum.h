@@ -29,6 +29,7 @@ namespace amnezia
             MtProxy,
             Telemt,
             TProxy,
+            Hy2, // append to preserve existing container indices
         };
         Q_ENUM_NS(DockerContainer)
     } // namespace ContainerEnumNS

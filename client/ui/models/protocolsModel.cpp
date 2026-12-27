@@ -59,6 +59,8 @@ QVariant ProtocolsModel::data(const QModelIndex &index, int role) const
     
     switch (role) {
     case ProtocolNameRole: {
+        if (m_containerConfig.container == DockerContainer::Hy2)
+            return QStringLiteral("Hysteria 2");
         return ProtocolUtils::protocolHumanNames().value(proto);
     }
     case ServerProtocolPageRole:

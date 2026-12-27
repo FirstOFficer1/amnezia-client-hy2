@@ -59,8 +59,30 @@ PageType {
                     required property string detailedDescription
                     required property int dockerContainer
                     required property bool isTProxy
+                    required property string containerString
+                    readonly property bool hy2: containerString === "amnezia-hy2"
+                    readonly property bool ready: !hy2 || (acceptTerms.checked && port.textField.acceptableInput && !InstallController.hy2Busy)
+
+                    function provisionHy2(attach) {
+                        if (InstallController.hy2Busy)
+                            return
+                        if (ConnectionController.isConnected) {
+                            PageController.showNotificationMessage(qsTr("Сначала отключите VPN"))
+                            return
+                        }
+                        var serverId = ServersUiController.processedServerId
+                        var udpPort = attach ? 0 : Number(port.textField.text)
+                        var merge = attach && mergeHy2.checked
+                        PageController.goToPage(PageEnum.PageSetupWizardInstalling)
+                        InstallController.installHysteria2(serverId, udpPort, merge)
+                    }
 
                     function install() {
+                        if (hy2) {
+                            if (ready)
+                                provisionHy2(false)
+                            return
+                        }
                         if (isTProxy) {
                             tproxyHostname.errorText = ""
                             tproxyEmail.errorText = ""
@@ -148,6 +170,44 @@ PageType {
                             Layout.fillWidth: true
                         }
 
+                        ColumnLayout {
+                            visible: delegateRoot.hy2
+                            Layout.fillWidth: true
+                            spacing: 12
+                            BodyTextType {
+                                Layout.fillWidth: true
+                                text: qsTr("Уже установлена на сервере?")
+                            }
+                            CaptionTextType {
+                                Layout.fillWidth: true
+                                color: AmneziaStyle.color.textTertiary
+                                text: qsTr("Клиент прочитает порт и ключ по SSH. Настройки сервера останутся прежними.")
+                            }
+                            CheckBoxType {
+                                id: mergeHy2
+                                Layout.fillWidth: true
+                                text: qsTr("Убрать отдельный профиль")
+                                descriptionText: qsTr("Только если совпадут адрес, ключ, настройки и исходное название профиля.")
+                            }
+                            ButtonType {
+                                Layout.fillWidth: true
+                                variant: ButtonType.Text
+                                size: ButtonType.Medium
+                                enabled: !InstallController.hy2Busy
+                                text: qsTr("Подключить установленную Hysteria 2")
+                                onClicked: delegateRoot.provisionHy2(true)
+                            }
+                            BodyTextType {
+                                Layout.topMargin: 12
+                                Layout.fillWidth: true
+                                text: qsTr("Новая установка")
+                            }
+                            CaptionTextType {
+                                Layout.fillWidth: true
+                                color: AmneziaStyle.color.textTertiary
+                                text: qsTr("Нужны Docker, systemd и свободный TCP 80, доступный из интернета для продления сертификата. Публичный IPv4 попадёт в журналы сертификатов.")
+                            }
+                        }
                         TextFieldType {
                             id: port
 
@@ -155,11 +215,25 @@ PageType {
 
                             visible: !delegateRoot.isTProxy
 
-                            headerText: qsTr("Port")
+                            headerText: delegateRoot.hy2 ? qsTr("Порт UDP") : qsTr("Port")
                             textField.maximumLength: 5
                             textField.validator: IntValidator { bottom: 1; top: 65535 }
                         }
 
+                        ButtonType {
+                            visible: delegateRoot.hy2
+                            Layout.fillWidth: true
+                            variant: ButtonType.Text
+                            size: ButtonType.Medium
+                            text: qsTr("Условия Let's Encrypt")
+                            onClicked: Qt.openUrlExternally("https://letsencrypt.org/repository/")
+                        }
+                        CheckBoxType {
+                            id: acceptTerms
+                            visible: delegateRoot.hy2
+                            Layout.fillWidth: true
+                            text: qsTr("Принимаю условия Let's Encrypt")
+                        }
                         TextFieldType {
                             id: tproxyHostname
 
@@ -319,6 +393,12 @@ PageType {
                     Component.onCompleted: {
                         root.settingsItem = delegateRoot
 
+                        if (hy2) {
+                            port.textField.text = "8443"
+                            transportProtoSelector.visible = false
+                            transportProtoHeader.visible = false
+                            return
+                        }
                         var defaultContainerProto = ContainerProps.defaultProtocol(dockerContainer)
 
                         if (InstallController.defaultPort(defaultContainerProto) < 0) {
@@ -350,7 +430,7 @@ PageType {
 
             Layout.fillWidth: true
 
-            enabled: root.settingsItem !== null
+            enabled: root.settingsItem !== null && root.settingsItem.ready
 
             text: qsTr("Install")
 

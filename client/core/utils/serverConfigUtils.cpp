@@ -15,6 +15,10 @@ bool hasThirdPartyConfig(const QJsonObject &json)
     const QJsonArray containersArray = json.value(amnezia::configKey::containers).toArray();
     for (const QJsonValue &val : containersArray) {
         const QJsonObject containerObj = val.toObject();
+        // A managed HY2 tunnel embeds a native core config alongside SSH-managed protocols.
+        if (containerObj.value(amnezia::configKey::container).toString() == QLatin1String("amnezia-hy2")
+            && amnezia::SelfHostedAdminServerConfig::fromJson(json).hasCredentials())
+            continue;
         for (auto it = containerObj.begin(); it != containerObj.end(); ++it) {
             if (it.key() == amnezia::configKey::container) {
                 continue;

@@ -1,4 +1,7 @@
+#include <utility>
 #include "importController.h"
+#include <QJsonArray>
+#include <QJsonDocument>
 #include "installController.h"
 
 #include "core/models/protocolConfig.h"
@@ -486,6 +489,8 @@ ErrorCode InstallController::validateAndPrepareConfig(const QString &serverId)
     if (containerConfig.protocolConfig.hasClientConfig()) {
         return ErrorCode::NoError;
     }
+    if (container == DockerContainer::Hy2)
+        return ErrorCode::InternalError;
 
     if (kind != serverConfigUtils::ConfigType::SelfHostedAdmin) {
         return ErrorCode::InternalError;
@@ -1385,9 +1390,36 @@ ErrorCode InstallController::removeContainer(const QString &serverId, DockerCont
         removeOut += data + "\n";
         return ErrorCode::NoError;
     };
-    ErrorCode errorCode = sshSession.runScript(
-            credentials, buildRemoveContainerScript(removeContainerVars, removeDataVolume), collectRemoveOut,
-            collectRemoveOut);
+    ErrorCode errorCode = ErrorCode::NoError;
+    if (container == DockerContainer::Hy2) {
+        // Only remove a managed installation after the usual confirmation.
+        const QByteArray cleanup = R"HY2(
+set -eu
+dir=/opt/amnezia-hy2
+[[ ! -L $dir && -f $dir/.managed-v1 && $(stat -c %u:%a "$dir") == 0:700 ]]
+exec 9>/run/amnezia-hy2.lock
+flock -n 9
+read -r ip port < "$dir/endpoint"
+[[ $(docker inspect -f '{{index .Config.Labels "org.amnezia.hy2"}}' amnezia-hy2) == "$ip:$port" ]]
+systemctl disable --now amnezia-hy2-renew.timer
+systemctl stop amnezia-hy2-renew.service
+docker rm -f amnezia-hy2
+rm -f /etc/systemd/system/amnezia-hy2-renew.{timer,service}
+systemctl daemon-reload
+cd "$dir"
+rm -rf -- runtime le
+rm -f -- endpoint token renew.sh renew.lock
+echo HY2_REMOVED
+)HY2";
+        const auto cmd = QStringLiteral("echo %1 | base64 -d | %2bash")
+            .arg(QString::fromLatin1(cleanup.toBase64()), credentials.userName == "root" ? QString() : QStringLiteral("sudo -n "));
+        errorCode = sshSession.runScript(credentials, cmd, collectRemoveOut);
+        if (errorCode == ErrorCode::NoError && !removeOut.trimmed().endsWith("HY2_REMOVED"))
+            return ErrorCode::InternalError;
+    } else {
+        errorCode = sshSession.runScript(credentials, buildRemoveContainerScript(removeContainerVars, removeDataVolume),
+                                         collectRemoveOut, collectRemoveOut);
+    }
 
     if (errorCode == ErrorCode::NoError && removeDataVolume && dataVolumeSurvivedRemoval(removeOut)) {
         errorCode = ErrorCode::ServerDataVolumeNotRemoved;
@@ -1938,7 +1970,9 @@ ErrorCode InstallController::getAlreadyInstalledContainers(const ServerCredentia
             QString transportProtoStr = containerAndPortMatch.captured(3);
             DockerContainer container = ContainerUtils::containerFromString(name);
 
-            if (container == DockerContainer::None || ContainerUtils::isUnsupportedContainer(container)) {
+            // The generic installer cannot extract HY2 credentials from Docker port mappings.
+            if (container == DockerContainer::None || container == DockerContainer::Hy2
+                || ContainerUtils::isUnsupportedContainer(container)) {
                 continue;
             }
 
@@ -2123,18 +2157,70 @@ QString InstallController::fetchDockerContainerSecret(const QString &serverId, D
     return hex32.match(secret).hasMatch() ? secret : QString();
 }
 
-bool InstallController::saveHy2Profile(const QString &link)
+bool InstallController::saveHy2Profile(const QString &serverId, const QString &link, bool mergePrevious)
 {
-    ImportController importer(m_serversRepository, m_appSettingsRepository);
-    const auto parsed = importer.extractConfigFromData(link);
-    if (parsed.config.isEmpty() || !parsed.config.contains(configKey::containers))
+    const auto admin = m_serversRepository->selfHostedAdminConfig(serverId);
+    auto json = m_serversRepository->serverJsonById(serverId);
+    if (!admin || !json)
         return false;
-    const auto ids = m_serversRepository->orderedServerIds();
-    for (const auto &id : ids) {
-        const auto saved = m_serversRepository->serverJsonById(id);
-        if (saved && saved->value(configKey::containers) == parsed.config.value(configKey::containers))
-            return true;
+    ImportController importer(m_serversRepository, m_appSettingsRepository);
+    const auto parsed = importer.extractConfigFromData(link).config;
+    const auto incoming = parsed.value(configKey::containers).toArray();
+    if (incoming.size() != 1 || parsed.value(configKey::hostName).toString() != admin->hostName)
+        return false;
+    const auto tunnel = incoming.first().toObject();
+    const auto key = QStringLiteral("amnezia-hy2");
+    if (tunnel.value(configKey::container).toString() != key)
+        return false;
+    auto containers = json->value(configKey::containers).toArray();
+    for (const auto &entry : std::as_const(containers)) {
+        if (entry.toObject().value(configKey::container).toString() == key)
+            return false;
     }
-    importer.importConfig(parsed.config);
-    return m_serversRepository->orderedServerIds().size() > ids.size();
+    // Local inbound ports can differ. Match all outbound settings including
+    // authentication and TLS, and only merge a single auto-named native profile.
+    auto outbounds = [](const QJsonObject &item) {
+        const auto raw = item.value(configKey::xray).toObject().value(configKey::lastConfig).toString();
+        return QJsonDocument::fromJson(raw.toUtf8()).object().value("outbounds").toArray();
+    };
+    const auto expected = outbounds(tunnel);
+    if (expected.size() != 1)
+        return false;
+    QString previous;
+    if (mergePrevious) {
+        const auto ids = m_serversRepository->orderedServerIds();
+        for (const auto &id : ids) {
+            if (id == serverId || m_serversRepository->serverKind(id) != serverConfigUtils::ConfigType::Native)
+                continue;
+            const auto candidate = m_serversRepository->serverJsonById(id);
+            if (!candidate || candidate->value(configKey::description) != parsed.value(configKey::description)
+                || candidate->value(configKey::hostName) != parsed.value(configKey::hostName))
+                continue;
+            const auto items = candidate->value(configKey::containers).toArray();
+            if (items.size() != 1 || outbounds(items.first().toObject()) != expected)
+                continue;
+            if (!previous.isEmpty()) {
+                previous.clear();
+                break;
+            }
+            previous = id;
+        }
+    }
+    const bool wasDefault = !previous.isEmpty() && previous == m_serversRepository->defaultServerId();
+    containers.append(tunnel);
+    json->insert(configKey::containers, containers);
+    if (wasDefault || admin->defaultContainer == DockerContainer::None)
+        json->insert(configKey::defaultContainer, key);
+    if (serverConfigUtils::configTypeFromJson(*json) != serverConfigUtils::ConfigType::SelfHostedAdmin)
+        return false;
+    m_serversRepository->editServer(serverId, *json, serverConfigUtils::ConfigType::SelfHostedAdmin);
+    const auto saved = m_serversRepository->selfHostedAdminConfig(serverId);
+    if (!saved || !saved->containerConfig(DockerContainer::Hy2).protocolConfig.hasClientConfig()
+        || outbounds(saved->containerConfig(DockerContainer::Hy2).toJson()) != expected)
+        return false;
+    if (wasDefault)
+        m_serversRepository->setDefaultServer(serverId);
+    if (!previous.isEmpty())
+        m_serversRepository->removeServer(previous);
+    return true;
 }

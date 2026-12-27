@@ -18,6 +18,12 @@ PageType {
         id: proxyContainersModel
         sourceModel: ContainersModel
         filters: [
+            // HY2 provisioning requires an existing server with SSH credentials.
+            ValueFilter {
+                roleName: "containerString"
+                value: "amnezia-hy2"
+                inverted: true
+            },
             ValueFilter {
                 roleName: "isVpnContainer"
                 value: true
